@@ -29,11 +29,16 @@ export default {
       },
       animation: {
         'spin-slow': 'spin 4s linear infinite',
+        'fade-in': 'fade-in 200ms ease-out both',
         'eq-1': 'eq 1s ease-in-out infinite alternate',
         'eq-2': 'eq 1.2s ease-in-out infinite alternate-reverse',
         'eq-3': 'eq 0.8s ease-in-out infinite alternate',
       },
       keyframes: {
+        'fade-in': {
+          '0%': { opacity: '0', transform: 'translateY(4px)' },
+          '100%': { opacity: '1', transform: 'none' },
+        },
         eq: {
           '0%': { height: '20%' },
           '100%': { height: '100%' },

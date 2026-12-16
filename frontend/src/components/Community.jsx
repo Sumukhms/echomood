@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import axios from "axios";
+import { toast } from "../toast";
 
 export default function Community({ username, onPlayTrack }) {
   const [users, setUsers] = useState([]);
@@ -61,6 +62,7 @@ export default function Community({ username, onPlayTrack }) {
       setActivePlaylist(prev => ({ ...prev, isSaved: true }));
     } catch (err) {
       console.error("Save blended playlist failed:", err);
+      toast.error("Couldn't save the blend.");
     } finally {
       setIsSaving(false);
     }
@@ -80,11 +82,12 @@ export default function Community({ username, onPlayTrack }) {
           isSaved: false
         });
       } else {
-        alert("Not enough data to blend playlists yet!");
+        toast("Not enough listening data to blend yet. Try again after a few mood check-ins.");
       }
     } catch (err) {
       console.error("Blend failed:", err);
-      alert("Blend failed to generate.");
+      toast.error("Couldn't create a blend right now.");
+      toast.error("Couldn't create a blend right now.");
     } finally {
       setIsBlending(false);
     }

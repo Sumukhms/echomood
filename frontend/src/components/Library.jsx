@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import VaultUpload from './VaultUpload';
 import VaultGallery from './VaultGallery';
+import { toast, shareOrCopy } from "../toast";
 
 const TABS = [
   { id: 'playlists', label: 'Playlists' },
@@ -11,6 +12,7 @@ const TABS = [
 
 export default function Library({ currentUser, onPlayTrack }) {
   const [tab, setTab] = useState('playlists');
+  const [loadFailed, setLoadFailed] = useState(false);
   const [favorites, setFavorites] = useState([]);
   const [playlists, setPlaylists] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -35,8 +37,10 @@ export default function Library({ currentUser, onPlayTrack }) {
       ]);
       if (favRes.data?.success) setFavorites(favRes.data.favorites);
       setPlaylists(plRes.data || []);
+      setLoadFailed(false);
     } catch (error) {
       console.error("Failed to fetch library", error);
+      setLoadFailed(true);
     } finally {
       setIsLoading(false);
     }
@@ -73,6 +77,7 @@ export default function Library({ currentUser, onPlayTrack }) {
       fetchLibraryData();
     } catch (error) {
       console.error("Failed to create playlist", error);
+      toast.error("Couldn't create the playlist.");
     } finally {
       setIsCreating(false);
     }
@@ -87,6 +92,7 @@ export default function Library({ currentUser, onPlayTrack }) {
       window.dispatchEvent(new Event('libraryUpdate'));
     } catch (error) {
       console.error("Failed to delete playlist", error);
+      toast.error("Couldn't delete the playlist.");
     }
   };
 
@@ -100,6 +106,7 @@ export default function Library({ currentUser, onPlayTrack }) {
       }
     } catch (error) {
       console.error("Failed to toggle pin", error);
+      toast.error("Couldn't pin the playlist.");
     }
   };
 
@@ -123,6 +130,7 @@ export default function Library({ currentUser, onPlayTrack }) {
       window.dispatchEvent(new Event('libraryUpdate'));
     } catch (error) {
       console.error("Failed to rename playlist", error);
+      toast.error("Couldn't rename the playlist.");
     }
   };
 
@@ -152,6 +160,7 @@ export default function Library({ currentUser, onPlayTrack }) {
       window.dispatchEvent(new Event('libraryUpdate'));
     } catch (error) {
       console.error("Failed to reorder playlist", error);
+      toast.error("Couldn't save the new order.");
       // Optional: Handle error by reverting state via fetchLibraryData
     }
   };
@@ -185,6 +194,7 @@ export default function Library({ currentUser, onPlayTrack }) {
       }
     } catch (err) {
       console.error("Failed to generate smart radio", err);
+      toast.error("Couldn't start Smart Radio.");
     } finally {
       setIsGeneratingRadio(false);
     }
@@ -220,21 +230,11 @@ export default function Library({ currentUser, onPlayTrack }) {
           </button>
           <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <button
-              onClick={async () => {
-                const shareUrl = `${window.location.origin}/?play=${encodeURIComponent(tracks[0]?.track_name || name)}`;
-                if (navigator.share) {
-                  try {
-                    await navigator.share({
-                      title: `Listen to ${name} on EchoMood`,
-                      text: `Check out this playlist I'm vibing to!`,
-                      url: shareUrl
-                    });
-                  } catch { /* share cancelled */ }
-                } else {
-                  navigator.clipboard.writeText(shareUrl);
-                  alert("Playlist link copied!");
-                }
-              }}
+              onClick={() => shareOrCopy({
+                title: `Listen to ${name} on EchoMood`,
+                text: "Check out this playlist I'm vibing to!",
+                url: `${window.location.origin}/?play=${encodeURIComponent(tracks[0]?.track_name || name)}`,
+              })}
               className="btn-secondary px-3 py-2 text-xs"
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M16 6l-4-4-4 4M12 2v13"/></svg>
@@ -382,6 +382,7 @@ export default function Library({ currentUser, onPlayTrack }) {
                             window.dispatchEvent(new Event('libraryUpdate'));
                           } catch (error) {
                             console.error("Failed to remove track from playlist", error);
+                            toast.error("Couldn't remove the song.");
                           }
                         }
                       }}
@@ -445,6 +446,12 @@ export default function Library({ currentUser, onPlayTrack }) {
             <VaultUpload username={currentUser?.username} />
           </div>
           <VaultGallery username={currentUser?.username} onPlayTrack={onPlayTrack} />
+        </div>
+      ) : loadFailed && !isLoading ? (
+        <div className="card p-10 text-center">
+          <h2 className="text-lg font-semibold text-white">Couldn't load your library</h2>
+          <p className="text-sm text-zinc-400 mt-1 mb-5">Check your connection, or the server may be waking up.</p>
+          <button onClick={fetchLibraryData} className="btn-secondary">Try again</button>
         </div>
       ) : isLoading ? (
         <div className="animate-pulse space-y-16">

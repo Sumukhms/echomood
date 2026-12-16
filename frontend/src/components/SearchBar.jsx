@@ -1,46 +1,43 @@
-import { useState, useCallback, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import axios from "axios";
 
-export default function SearchBar({ onSearchResults, onClear }) {
+/**
+ * Search box with a 300ms debounce. Searches only when the text changes (or `retryKey`
+ * bumps); parent callbacks are read through a ref so re-renders don't re-trigger searches.
+ * onSearchResults(results, query, failed) — `failed` is true when the request errored.
+ */
+export default function SearchBar({ onSearchResults, onClear, retryKey = 0 }) {
   const [query, setQuery] = useState("");
   const [isSearching, setIsSearching] = useState(false);
+  const callbacks = useRef({ onSearchResults, onClear });
+  useEffect(() => {
+    callbacks.current = { onSearchResults, onClear };
+  });
 
-  // Debounced search function
-  const performSearch = useCallback(
-    async (searchQuery) => {
-      if (!searchQuery || searchQuery.trim().length === 0) {
-        onClear();
-        return;
-      }
-
+  useEffect(() => {
+    const text = query.trim();
+    if (!text) {
+      callbacks.current.onClear?.();
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setIsSearching(true);
       try {
-        setIsSearching(true);
-        const response = await axios.get(
-          "http://localhost:5000/api/library/search",
-          {
-            params: { q: searchQuery },
-          },
-        );
-        const results = response.data?.results ?? [];
-        onSearchResults(results, searchQuery);
+        const response = await axios.get("http://localhost:5000/api/library/search", { params: { q: text } });
+        if (!cancelled) callbacks.current.onSearchResults(response.data?.results ?? [], query, false);
       } catch (err) {
         console.error("Search failed:", err);
-        onSearchResults([], searchQuery);
+        if (!cancelled) callbacks.current.onSearchResults([], query, true);
       } finally {
-        setIsSearching(false);
+        if (!cancelled) setIsSearching(false);
       }
-    },
-    [onSearchResults, onClear],
-  );
-
-  // Debounce handler
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      performSearch(query);
-    }, 300); // 300ms debounce
-
-    return () => clearTimeout(timer);
-  }, [query, performSearch]);
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [query, retryKey]);
 
   const handleClear = () => {
     setQuery("");

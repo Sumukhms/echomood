@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import axios from 'axios';
+import { toast } from "../toast";
 
 const LANGUAGES = [
   'Hindi', 'English', 'Kannada', 'Tamil', 'Telugu', 'Malayalam', 'Punjabi', 
@@ -22,7 +23,7 @@ export default function Onboarding({ onComplete, username }) {
   const handleFinish = async () => {
     // Ensure they picked at least one language
     if (selectedLanguages.length === 0) {
-      alert("Please select at least one language!");
+      toast.error("Pick at least one language.");
       return;
     }
     
@@ -38,6 +39,7 @@ export default function Onboarding({ onComplete, username }) {
       onComplete(preferences);
     } catch (err) {
       console.error("Failed to save onboarding preferences", err);
+      toast.error("Couldn't save your languages. You can set them later in Profile.");
       // still proceed so they aren't stuck
       onComplete({ languages: selectedLanguages });
     } finally {

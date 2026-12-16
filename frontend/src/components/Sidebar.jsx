@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import axios from "axios";
 import { NAV_ITEMS } from "./navItems";
+import { toast } from "../toast";
 
 
 export default function Sidebar({ username, activeTab, onNavigate, onSelectPlaylist, onLogout }) {
@@ -44,6 +45,7 @@ export default function Sidebar({ username, activeTab, onNavigate, onSelectPlayl
       fetchPlaylists();
     } catch (err) {
       console.error("Failed to create playlist:", err);
+      toast.error("Couldn't create the playlist.");
     }
   };
 

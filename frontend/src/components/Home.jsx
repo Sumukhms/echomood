@@ -4,6 +4,7 @@ import MoodBar from "./MoodBar";
 import TrackRow from "./TrackRow";
 import useFavorites from "../hooks/useFavorites";
 import { MOODS, getVibeGradient } from "./moods";
+import { toast, shareOrCopy } from "../toast";
 
 const DISCOVER_PAGE = 20;
 
@@ -142,6 +143,7 @@ export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDete
       setAiMix(mark);
     } catch (err) {
       console.error("Failed to save playlist", err);
+      toast.error("Couldn't save this mix. Try again.");
     } finally {
       setSavingName(null);
     }
@@ -175,17 +177,11 @@ export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDete
   const currentKey = currentTrack?.file_url || currentTrack?.preview_url;
   const isCurrent = (t) => !!currentKey && (t.file_url || t.preview_url) === currentKey;
 
-  const sharePlaylist = async ({ name, tracks }) => {
-    const shareUrl = `${window.location.origin}/?play=${encodeURIComponent(tracks[0]?.track_name || name)}`;
-    if (navigator.share) {
-      try {
-        await navigator.share({ title: `Listen to ${name} on EchoMood`, text: "Check out this mix I'm vibing to!", url: shareUrl });
-      } catch { /* share cancelled */ }
-    } else {
-      navigator.clipboard.writeText(shareUrl);
-      alert("Link copied!");
-    }
-  };
+  const sharePlaylist = ({ name, tracks }) => shareOrCopy({
+    title: `Listen to ${name} on EchoMood`,
+    text: "Check out this mix I'm vibing to!",
+    url: `${window.location.origin}/?play=${encodeURIComponent(tracks[0]?.track_name || name)}`,
+  });
 
   const renderTrackList = (tracks) => (
     <div className="flex flex-col">

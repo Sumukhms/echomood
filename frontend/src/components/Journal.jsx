@@ -27,6 +27,7 @@ export default function Journal({ username, onPlayTrack, onStartMoodRadio, radio
   const [history, setHistory] = useState(null);
   const [favorites, setFavorites] = useState([]);
   const [focusMood, setFocusMood] = useState(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [now] = useState(() => new Date());
   const { isLiked, toggleLike } = useFavorites(username);
 
@@ -39,9 +40,11 @@ export default function Journal({ username, onPlayTrack, onStartMoodRadio, radio
       ]);
       setHistory(h.data?.history || []);
       setFavorites(f.data?.favorites || []);
+      setLoadFailed(false);
     } catch (err) {
       console.error("Failed to load journal", err);
-      setHistory([]);
+      setLoadFailed(true);
+      setHistory((prev) => prev ?? []);
     }
   }, [username]);
 
@@ -106,6 +109,19 @@ export default function Journal({ username, onPlayTrack, onStartMoodRadio, radio
         <div className="h-9 w-48 rounded bg-white/5" />
         <div className="h-32 rounded-2xl bg-white/5" />
         <div className="h-48 rounded-2xl bg-white/5" />
+      </div>
+    );
+  }
+
+  if (loadFailed && entries.length === 0) {
+    return (
+      <div className="w-full max-w-4xl mx-auto pb-10 animate-fade-in">
+        <h1 className="page-title mb-2">Mood Journal</h1>
+        <div className="card mt-6 p-10 text-center">
+          <h2 className="text-lg font-semibold text-white">Couldn't load your journal</h2>
+          <p className="text-sm text-zinc-400 mt-1 mb-5">Check your connection, or the server may be waking up.</p>
+          <button onClick={load} className="btn-secondary">Try again</button>
+        </div>
       </div>
     );
   }

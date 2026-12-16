@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useCallback } from "react
 import axios from "axios";
 import LiveLyrics from "./LiveLyrics";
 import { apiBaseUrl } from "../api";
+import { toast, shareOrCopy } from "../toast";
 
 function formatTime(totalSeconds) {
   if (!Number.isFinite(totalSeconds) || totalSeconds < 0) return "0:00";
@@ -68,6 +69,8 @@ export default function GlobalPlayer({
   onDismissDjNote
 }) {
   const audioRef = useRef(null);
+  const playerRootRef = useRef(null);
+  const videoCardRef = useRef(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [duration, setDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
@@ -216,6 +219,7 @@ export default function GlobalPlayer({
       window.dispatchEvent(new Event('libraryUpdate'));
     } catch (err) {
       console.error("Failed to toggle like", err);
+      toast.error("Couldn't update Liked Songs.");
       setIsLiked(!newLiked); // Revert on failure
     }
   };
@@ -229,8 +233,11 @@ export default function GlobalPlayer({
       });
       setShowPlaylistMenu(false);
       window.dispatchEvent(new Event('libraryUpdate'));
+      const name = playlists.find((p) => p._id === playlistId)?.name;
+      toast.success(name ? `Added to ${name}` : "Added to playlist");
     } catch (err) {
       console.error("Failed to add to playlist", err);
+      toast.error("Couldn't add to the playlist.");
     }
   };
 
@@ -712,6 +719,21 @@ export default function GlobalPlayer({
     };
   }, [isPlaying, is8DEnabled]);
 
+  // Next pressed early = "not for me": record a skip so recommendations leave this song out.
+  // (Automatic advances at the end of a song are not skips.)
+  const skipForward = useCallback(() => {
+    const t = currentTrack;
+    if (t?.track_name && playbackSource === "video" && currentTime < 30 && !isGuest) {
+      axios.post("http://localhost:5000/api/feedback", {
+        track_name: t.track_name,
+        artist_name: t.artist_name || "",
+        mood: t.mood || t.mood_tags?.[0] || "",
+        action: "skip",
+      }).catch(() => { /* best effort */ });
+    }
+    playNext();
+  }, [currentTrack, playbackSource, currentTime, isGuest, playNext]);
+
   const togglePlayback = useCallback(() => {
     if (!resolvedUrl) return;
     
@@ -799,7 +821,7 @@ export default function GlobalPlayer({
           break;
         case "KeyN":
           e.preventDefault();
-          if (!isGuest) playNext();
+          if (!isGuest) skipForward();
           break;
         case "KeyP":
           e.preventDefault();
@@ -814,7 +836,7 @@ export default function GlobalPlayer({
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [togglePlayback, duration, isExternal, playNext, playPrevious, volume]);
+  }, [togglePlayback, duration, isExternal, skipForward, playPrevious, volume]);
 
   const handleSeek = (e) => {
     const next = Number(e.target.value);
@@ -826,6 +848,28 @@ export default function GlobalPlayer({
       audioRef.current.currentTime = next;
     }
   };
+
+  // Tell the page how much room the player (bar + docked video + DJ note) takes at the
+  // bottom, so content is never hidden behind it. Exposed as the --player-space CSS variable.
+  const hasQueue = queue.length > 0;
+  useEffect(() => {
+    const root = document.documentElement;
+    const bar = playerRootRef.current;
+    if (!hasQueue || !bar || isFullScreen) {
+      if (!hasQueue) root.style.setProperty("--player-space", "0px");
+      return;
+    }
+    const measure = () => {
+      const card = videoCardRef.current;
+      const cardSpace = card && !videoRect ? card.offsetHeight + 12 : 0; // mb-3 gap
+      root.style.setProperty("--player-space", `${bar.offsetHeight + cardSpace}px`);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(bar);
+    if (videoCardRef.current) ro.observe(videoCardRef.current);
+    return () => ro.disconnect();
+  }, [hasQueue, isFullScreen, isExternal, videoRect, djNote]);
 
   if (!queue.length) return null;
 
@@ -841,7 +885,7 @@ export default function GlobalPlayer({
 
 
   return (
-    <div className={`fixed z-50 transition-all duration-500 ease-in-out ${isFullScreen ? 'inset-0 bg-black/95 ' : 'bottom-16 md:bottom-0 left-0 right-0 border-t border-white/10 bg-black/85 '}`}>
+    <div ref={playerRootRef} className={`fixed z-50 transition-all duration-500 ease-in-out ${isFullScreen ? 'inset-0 bg-black/95 ' : 'bottom-16 md:bottom-0 left-0 right-0 border-t border-white/10 bg-black/85 '}`}>
       {/* Background Canvas Visualizer */}
       <canvas 
         ref={canvasRef} 
@@ -941,6 +985,7 @@ export default function GlobalPlayer({
           docked above the player bar, or laid over the artwork slot in full screen. */}
       {isExternal && (
         <div
+          ref={videoCardRef}
           className={videoRect ? "z-30 overflow-hidden rounded-2xl bg-black shadow-2xl"
             : "absolute bottom-full mb-3 left-2 right-2 md:left-auto md:right-4 md:w-[356px] aspect-video z-30 overflow-hidden rounded-xl border border-white/10 bg-black shadow-2xl"}
           style={videoRect ? { position: "fixed", ...videoRect } : undefined}
@@ -1047,7 +1092,7 @@ export default function GlobalPlayer({
               </button>
 
               <button
-                onClick={playNext}
+                onClick={skipForward}
                 disabled={isGuest || !canSkipForward}
                 className="p-2 text-zinc-400 hover:text-white disabled:opacity-30 transition-colors"
               >
@@ -1100,21 +1145,11 @@ export default function GlobalPlayer({
 
               {/* Native OS Share Link */}
               <button
-                onClick={async () => {
-                  const shareUrl = `${window.location.origin}/?play=${encodeURIComponent(currentTrack.track_name)}`;
-                  if (navigator.share) {
-                    try {
-                      await navigator.share({
-                        title: `Listen to ${currentTrack.track_name}`,
-                        text: `I'm listening to ${currentTrack.track_name} on EchoMood!`,
-                        url: shareUrl
-                      });
-                    } catch { /* share cancelled */ }
-                  } else {
-                    navigator.clipboard.writeText(shareUrl);
-                    alert("Song link copied to clipboard!");
-                  }
-                }}
+                onClick={() => shareOrCopy({
+                  title: `Listen to ${currentTrack.track_name}`,
+                  text: `I'm listening to ${currentTrack.track_name} on EchoMood!`,
+                  url: `${window.location.origin}/?play=${encodeURIComponent(currentTrack.track_name)}`,
+                })}
                 className="p-2 rounded-full transition-all text-zinc-400 hover:text-white hover:bg-white/10"
                 title="Copy Song Link"
               >
@@ -1230,7 +1265,7 @@ export default function GlobalPlayer({
                   )}
                 </button>
                 <button
-                  onClick={playNext}
+                  onClick={skipForward}
                   disabled={isGuest || !canSkipForward}
                   className="p-1 text-zinc-400 hover:text-white"
                 >
@@ -1303,7 +1338,7 @@ export default function GlobalPlayer({
                   </button>
 
                   <button
-                    onClick={playNext}
+                    onClick={skipForward}
                     disabled={isGuest || !canSkipForward}
                     className="p-1 text-zinc-400 hover:text-white disabled:opacity-30 transition-colors"
                   >

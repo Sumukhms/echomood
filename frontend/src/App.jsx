@@ -10,8 +10,10 @@ import Profile from "./components/Profile";
 import Library from "./components/Library";
 import Community from "./components/Community";
 import Journal from "./components/Journal";
+import Toaster from "./components/Toaster";
 import SearchPage from "./components/SearchPage";
 import { NAV_ITEMS } from "./components/navItems";
+import { toast, copyWithToast } from "./toast";
 
 // Normalise so GlobalPlayer always reads .file_url
 function normaliseTrack(t) {
@@ -277,6 +279,7 @@ export default function App() {
         }
       } catch (e) {
         console.error("Smart Radio failed:", e);
+        toast.error("Couldn't load more songs for this mix.");
       }
     }
   };
@@ -425,6 +428,7 @@ export default function App() {
       }
     } catch (err) {
       console.error(`Failed to start ${mood} radio`, err);
+      toast.error("Couldn't start that mood. Try again.");
     } finally {
       setRadioLoadingMood(null);
     }
@@ -453,6 +457,7 @@ export default function App() {
       }
     } catch (err) {
       console.error("Party Auto-DJ fetch failed:", err);
+      toast.error("Couldn't add songs to the party.");
     } finally {
       setDjLoading(false);
     }
@@ -578,6 +583,7 @@ export default function App() {
       }
     } catch (err) {
       console.error("Upvote failed:", err);
+      toast.error("Couldn't register your vote.");
     }
   };
 
@@ -600,6 +606,7 @@ export default function App() {
       }
     } catch (err) {
       console.error("Failed to send chat message", err);
+      toast.error("Message not sent. Try again.");
     }
   };
 
@@ -698,10 +705,7 @@ export default function App() {
                       <div className="flex items-center gap-3">
                         <p className="text-4xl font-black tracking-[0.3em] text-white">{partyCode}</p>
                         <button 
-                          onClick={() => {
-                            navigator.clipboard.writeText(partyCode);
-                            alert("Code copied!");
-                          }}
+                          onClick={() => copyWithToast(partyCode, "Room code copied")}
                           className="p-2 bg-white/5 hover:bg-white/10 rounded-lg transition-colors border border-white/10"
                           title="Copy Code"
                         >
@@ -916,7 +920,10 @@ export default function App() {
   const djNote = aiExplanation ? { mood: detectedMood, text: aiExplanation } : null;
 
   return (
-    <div className={`relative min-h-screen font-sans text-zinc-200 bg-zinc-950 overflow-x-clip ${queue.length > 0 ? 'pb-44 md:pb-28' : 'pb-20 md:pb-0'}`}>
+    <div
+      className="relative min-h-screen font-sans text-zinc-200 bg-zinc-950 overflow-x-clip"
+      style={{ paddingBottom: "calc(var(--player-space, 0px) + var(--nav-space, 0px))" }}
+    >
       {/* Background: solid dark with a soft glow tinted by the current mood */}
       <div
         className="fixed inset-x-0 top-0 h-[70vh] z-0 pointer-events-none transition-[background] duration-1000"
@@ -1075,6 +1082,8 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <Toaster />
 
       <GlobalPlayer
         queue={queue}

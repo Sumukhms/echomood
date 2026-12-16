@@ -331,22 +331,6 @@ def get_mood_history_route():
 
 # ── vault ─────────────────────────────────────────────────────────────────────
 
-@app.route("/api/vault/save_track", methods=["POST"])
-def save_api_track_to_vault():
-    payload = request.get_json(silent=True) or {}
-    username = g.username
-    track_name = (payload.get("track_name") or "").strip()
-    artist_name = (payload.get("artist_name") or "").strip()
-    preview_url = (payload.get("preview_url") or "").strip()
-    mood = (payload.get("mood") or "calm").strip()
-
-    if not track_name or not artist_name or not preview_url:
-        return jsonify({"error": "Missing required track fields."}), 400
-
-    db_manager.save_api_track(username, track_name, artist_name, preview_url, mood)
-    return jsonify({"success": True, "message": "Track saved to vault"})
-
-
 @app.route("/api/vault/upload", methods=["POST"])
 def upload_to_vault():
     if "audio" not in request.files:
@@ -897,39 +881,6 @@ def create_user_playlist():
     return jsonify({"success": True, "playlist_id": str(playlist_id)})
 
 
-@app.route("/api/playlists/generate", methods=["POST"])
-def generate_ai_playlist():
-    payload = request.get_json(silent=True) or {}
-    username = g.username
-    prompt = (payload.get("prompt") or "Vibes").strip()
-    
-        
-    detected_mood = text_analyzer.analyze_text_mood(prompt)
-    if detected_mood == "blocked":
-        detected_mood = "calm"
-        
-    user_languages = db_manager.get_user_profile(username).get("languages", ["English", "Hindi"])
-    skipped_tracks = db_manager.get_user_skips(username)
-    songs = recommender.get_recommendations(detected_mood, languages=user_languages, limit=10, skipped_tracks=skipped_tracks)
-    
-    valid_covers = ["happy", "sad", "energetic", "calm", "focused"]
-    cover_name = detected_mood.lower() if detected_mood.lower() in valid_covers else "calm"
-    cover_url = f"/covers/{cover_name}.png"
-    
-    playlist_id = db_manager.create_playlist(username, f"{prompt} Mix", cover_url)
-    
-    for song in songs:
-        db_manager.add_track_to_playlist(username, str(playlist_id), song)
-        
-    return jsonify({
-        "success": True, 
-        "playlist_id": str(playlist_id), 
-        "mood": detected_mood,
-        "cover_url": cover_url,
-        "tracks": catalog.prepare(songs)
-    })
-
-
 @app.route("/api/playlists/add_track", methods=["POST"])
 def add_to_playlist():
     data = request.get_json(silent=True) or {}
@@ -1117,7 +1068,7 @@ def dj_next():
             track_id = t.get("file_url") or t.get("preview_url") or t.get("track_name")
             if track_id and track_id not in seen:
                 # Filter out skips
-                is_skipped = any(s.get("track_name") == t.get("track_name") for s in skipped_tracks)
+                is_skipped = (t.get("track_name") or "").casefold() in {str(n).casefold() for n in skipped_tracks}
                 if not is_skipped:
                     seen.add(track_id)
                     unique_library.append(t)
@@ -1273,84 +1224,6 @@ def party_chat():
         PARTY_SESSIONS[code]["messages"] = PARTY_SESSIONS[code]["messages"][-50:]
         
     return jsonify({"success": True, "messages": PARTY_SESSIONS[code]["messages"]})
-
-@app.route("/api/wrapped", methods=["GET"])
-def get_wrapped():
-    username = g.username
-        
-    mood_history = db_manager.get_mood_history(username)
-    mood_counts = {}
-    for entry in mood_history:
-        m = entry.get("mood", "calm")
-        mood_counts[m] = mood_counts.get(m, 0) + 1
-    top_mood = max(mood_counts, key=mood_counts.get) if mood_counts else "calm"
-    
-    user_history = db_manager.get_user_history(username) if hasattr(db_manager, "get_user_history") else []
-    total_minutes = len(user_history) * 3
-    
-    track_counts = {}
-    for item in user_history:
-        t_name = item.get("track_name", "Unknown")
-        a_name = item.get("artist_name", "Unknown")
-        key = f"{t_name} by {a_name}"
-        track_counts[key] = track_counts.get(key, 0) + 1
-        
-    sorted_tracks = sorted(track_counts.items(), key=lambda x: x[1], reverse=True)
-    top_tracks = [{"track": k, "count": v} for k, v in sorted_tracks[:5]]
-    
-    return jsonify({
-        "success": True,
-        "top_mood": top_mood,
-        "top_tracks": top_tracks,
-        "total_minutes": total_minutes
-    })
-
-
-# ── story generation ─────────────────────────────────────────────────────────
-
-import io
-import base64
-from PIL import Image, ImageDraw, ImageFilter
-
-@app.route("/api/story/generate", methods=["POST"])
-def generate_story():
-    payload = request.get_json(silent=True) or {}
-    track_name = payload.get("track_name", "Unknown Track")
-    artist_name = payload.get("artist_name", "Unknown Artist")
-    cover_url = payload.get("cover_url", "")
-    mood = payload.get("mood", "calm")
-    
-    try:
-        if cover_url:
-            resp = requests.get(cover_url, timeout=5)
-            resp.raise_for_status()
-            cover_img = Image.open(io.BytesIO(resp.content)).convert("RGB")
-            cover_img = cover_img.resize((800, 800))
-        else:
-            raise ValueError("No cover URL")
-    except Exception as e:
-        print(f"Error downloading cover art: {e}")
-        cover_img = Image.new("RGB", (800, 800), color=(0, 0, 0))
-        
-    bg_img = Image.new("RGB", (1080, 1920))
-    
-    bg_blur = cover_img.resize((1080, 1920))
-    bg_blur = bg_blur.filter(ImageFilter.GaussianBlur(100))
-    bg_img.paste(bg_blur, (0, 0))
-    
-    x_offset = (1080 - 800) // 2
-    y_offset = (1920 - 800) // 2
-    bg_img.paste(cover_img, (x_offset, y_offset))
-    
-    img_byte_arr = io.BytesIO()
-    bg_img.save(img_byte_arr, format='JPEG')
-    base64_str = base64.b64encode(img_byte_arr.getvalue()).decode('utf-8')
-    
-    return jsonify({
-        "success": True,
-        "image_b64": f"data:image/jpeg;base64,{base64_str}"
-    })
-
 
 if __name__ == "__main__":
     print("Starting VIP AI Server on port 5000...")

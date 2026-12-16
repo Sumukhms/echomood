@@ -6,6 +6,11 @@ body {
   @apply bg-zinc-950 text-white m-0 min-h-screen antialiased;
 }
 
+/* Bottom space the page keeps free: mobile tab bar (phones only) + the player,
+   whose height GlobalPlayer publishes as --player-space. */
+:root { --nav-space: 4rem; }
+@media (min-width: 768px) { :root { --nav-space: 0px; } }
+
 /* ── EchoMood design system ────────────────────────────────────────────────
    Use these instead of one-off styles so every screen looks the same. */
 @layer components {

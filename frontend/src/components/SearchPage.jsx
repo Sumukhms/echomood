@@ -7,6 +7,8 @@ import { MOODS, getVibeGradient } from "./moods";
 export default function SearchPage({ username, onPlayTrack, onStartMoodRadio, radioLoadingMood, currentTrack }) {
   const [results, setResults] = useState([]);
   const [query, setQuery] = useState("");
+  const [failed, setFailed] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
   const { isLiked, toggleLike } = useFavorites(username);
 
   const currentKey = currentTrack?.file_url || currentTrack?.preview_url;
@@ -16,8 +18,9 @@ export default function SearchPage({ username, onPlayTrack, onStartMoodRadio, ra
       <h1 className="page-title mb-5">Search</h1>
       <div className="mb-8">
         <SearchBar
-          onSearchResults={(r, q) => { setResults(r); setQuery(q); }}
-          onClear={() => { setResults([]); setQuery(""); }}
+          onSearchResults={(r, q, err) => { setResults(r); setQuery(q); setFailed(!!err); }}
+          onClear={() => { setResults([]); setQuery(""); setFailed(false); }}
+          retryKey={retryKey}
         />
       </div>
 
@@ -42,6 +45,12 @@ export default function SearchPage({ username, onPlayTrack, onStartMoodRadio, ra
           </div>
           <p className="text-xs text-zinc-500 mt-3">Tap a mood to start an endless radio.</p>
         </section>
+      ) : failed ? (
+        <div className="py-16 text-center">
+          <h3 className="section-title mb-2">Search isn't working right now</h3>
+          <p className="text-zinc-500 text-sm mb-5">Check your connection, or the server may be waking up.</p>
+          <button onClick={() => setRetryKey((k) => k + 1)} className="btn-secondary">Try again</button>
+        </div>
       ) : results.length === 0 ? (
         <div className="py-16 text-center">
           <h3 className="section-title mb-2">No results for "{query}"</h3>

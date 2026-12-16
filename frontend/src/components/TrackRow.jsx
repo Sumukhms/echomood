@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
+import { toast } from "../toast";
 
 /**
  * One song in a list: click to play, heart to like, "+" to add to a playlist.
@@ -47,6 +48,7 @@ export default function TrackRow({ track, index, onPlay, username, isLiked, onTo
       setTimeout(() => setAddedTo(null), 2000);
     } catch (err) {
       console.error("Failed to add to playlist", err);
+      toast.error("Couldn't add to the playlist.");
     }
   };
 

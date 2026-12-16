@@ -1,5 +1,6 @@
 import { useState } from "react";
 import axios from "axios";
+import { toast } from "../toast";
 
 export default function VaultUpload({ username }) {
   const [file, setFile] = useState(null);
@@ -11,7 +12,7 @@ export default function VaultUpload({ username }) {
 
   const handleUpload = async (e) => {
     e.preventDefault();
-    if (!file) return alert("Please select an audio file first!");
+    if (!file) return toast.error("Choose an audio file first.");
 
     setStatus("uploading");
     if (!username) {
@@ -123,10 +124,10 @@ export default function VaultUpload({ username }) {
           className="btn-primary w-full py-3 mt-2"
         >
           {status === "uploading"
-            ? "SECURING IN VAULT..."
+            ? "Uploading…"
             : status === "success"
-              ? "✅ UPLOADED!"
-              : "UPLOAD TO VAULT"}
+              ? "✓ Uploaded"
+              : "Upload"}
         </button>
       </form>
 

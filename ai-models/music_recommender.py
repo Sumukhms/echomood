@@ -80,7 +80,8 @@ class RegionalMusicRecommender:
             'sleepy': ['hindi lullaby', 'bollywood soft instrumental', 'indian classical sleep']
         }
             
-        skipped = skipped_tracks or []
+        # Skipped songs come back from feedback as track names; compare case-insensitively
+        skipped = {str(name).casefold() for name in (skipped_tracks or []) if name}
         fetch_limit = 50
         all_tracks = []
 
@@ -123,7 +124,7 @@ class RegionalMusicRecommender:
                     if cover_url:
                         cover_url = cover_url.replace('100x100bb', '600x600bb')
                         
-                    if preview_url and track_name and preview_url not in skipped:
+                    if preview_url and track_name and track_name.casefold() not in skipped:
                         itunes_tracks.append({
                             'track_name': track_name,
                             'artist_name': artist_name,
@@ -142,7 +143,7 @@ class RegionalMusicRecommender:
                 print(f"Fetching from JioSaavn for query: {search_query}")
                 raw_saavn = fetch_jiosaavn_category(search_query, limit=20)
                 for t in raw_saavn:
-                    if t["preview_url"] not in skipped:
+                    if (t.get("track_name") or "").casefold() not in skipped:
                         t["mood"] = mood
                         saavn_tracks.append(t)
                         

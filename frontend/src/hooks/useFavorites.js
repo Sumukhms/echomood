@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import axios from "axios";
+import { toast } from "../toast";
 
 const trackKey = (t) => t?.file_url || t?.preview_url || "";
 
@@ -50,6 +51,7 @@ export default function useFavorites(username) {
       window.dispatchEvent(new Event("libraryUpdate"));
     } catch (err) {
       console.error("Failed to toggle like", err);
+      toast.error("Couldn't update Liked Songs.");
       refresh();
     }
   }, [username, likedKeys, refresh]);

@@ -107,29 +107,6 @@ class MongoManager:
         })
         return True
 
-    def save_api_track(self, user_id, track_name, artist_name, preview_url, mood, cover_url=""):
-        mood_tags = [str(mood).strip().lower()] if str(mood).strip() else ["calm"]
-        track_data = {
-            "user_id": user_id,
-            "track_name": track_name,
-            "artist_name": artist_name,
-            "file_url": preview_url,
-            "cover_url": cover_url,
-            "mood_tags": mood_tags,
-            "is_external": False,
-            "uploaded_at": datetime.utcnow(),
-        }
-        query = {
-            "user_id": user_id,
-            "track_name": track_name,
-            "artist_name": artist_name,
-            "file_url": preview_url,
-            "is_external": False,
-        }
-        if not self.personal_tracks.find_one(query):
-            self.personal_tracks.insert_one(track_data)
-        return True
-
     def owns_vault_file(self, user_id, filename):
         path = f"/api/vault/stream/{filename}"
         for track in self.get_user_tracks(user_id):
