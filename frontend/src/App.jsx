@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import axios from "axios";
+import { clearSession, readSession, sessionExpiredEvent } from "./api";
 import Onboarding from "./components/Onboarding";
 import GlobalPlayer from "./components/GlobalPlayer";
 import AuthScreen from "./components/AuthScreen";
@@ -43,14 +44,7 @@ export default function App() {
   // False until we know whether this user still needs onboarding (avoids flashing it)
   const [profileChecked, setProfileChecked] = useState(false);
   const [radioLoadingMood, setRadioLoadingMood] = useState(null);
-  const [currentUser, setCurrentUser] = useState(() => {
-    try {
-      const saved = localStorage.getItem("echomood_user");
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
+  const [currentUser, setCurrentUser] = useState(readSession);
 
   const [deferredPrompt, setDeferredPrompt] = useState(null);
 
@@ -193,7 +187,7 @@ export default function App() {
   };
 
   const handleLogout = useCallback(() => {
-    localStorage.removeItem("echomood_user");
+    clearSession();
     setCurrentUser(null);
     setSystemActive(false);
     setProfileChecked(false);
@@ -202,7 +196,19 @@ export default function App() {
     setAiExplanation(null);
     setDetectedMood(null);
     setActiveTab("home");
+    setPartyCode(null);
+    setPartyGuests([]);
+    setPartyQueue([]);
+    setPartyNowPlaying(null);
+    setPartyMessages([]);
+    setPartyHost("Host");
+    setPartyError("");
   }, []);
+
+  useEffect(() => {
+    window.addEventListener(sessionExpiredEvent, handleLogout);
+    return () => window.removeEventListener(sessionExpiredEvent, handleLogout);
+  }, [handleLogout]);
 
   const playTrack = (trackList, startIndex, options = {}) => {
     if (!Array.isArray(trackList) || trackList.length === 0) return;

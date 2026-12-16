@@ -1,5 +1,9 @@
 import os
+import secrets
+from threading import Lock
+from urllib.parse import urlsplit
 from pymongo import MongoClient
+from pymongo.errors import DuplicateKeyError
 from datetime import datetime
 from dotenv import load_dotenv
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -29,39 +33,50 @@ class MongoManager:
         self.playlists = self.db["playlists"]
         self.favorites = self.db["favorites"]
         self.feedback = self.db["feedback"]
+        self.registration_lock = Lock()
+        if isinstance(self.client, MongoClient):
+            self.users.create_index("username", unique=True)
 
     # ── auth ──────────────────────────────────────────────────────────────────
 
-    def register_user(self, username, password):
-        username = (username or "").strip()
-        password = password or ""
-        if not username or not password:
-            return None
-        if self.users.find_one({"username": username}):
-            return None
-        user_data = {
-            "username": username,
-            "password_hash": generate_password_hash(password),
-            "created_at": datetime.utcnow(),
-        }
-        result = self.users.insert_one(user_data)
-        if result.inserted_id:
-            return {"username": username}
-        return None
+    def register_user(self, username, password, recovery_hash):
+        password_hash = generate_password_hash(password)
+        with self.registration_lock:
+            if self.users.find_one({"username": username}):
+                return False
+            try:
+                self.users.insert_one({
+                    "username": username,
+                    "password_hash": password_hash,
+                    "recovery_hash": recovery_hash,
+                    "created_at": datetime.utcnow(),
+                })
+            except DuplicateKeyError:
+                return False
+        return True
 
-    def reset_password(self, username, new_password):
-        username = (username or "").strip()
-        new_password = new_password or ""
-        if not username or not new_password:
+    def reset_password(self, username, new_password, recovery_hash):
+        query = {"username": username, "recovery_hash": recovery_hash}
+        if not self.users.find_one(query):
             return False
+        result = self.users.update_one(query, {"$set": {
+            "password_hash": generate_password_hash(new_password),
+            "recovery_hash": None,
+            "auth_version": secrets.token_hex(16),
+        }})
+        return result.modified_count == 1
+
+    def get_auth_version(self, username):
         user = self.users.find_one({"username": username})
-        if not user:
+        return user.get("auth_version", "0") if user is not None else None
+
+    def set_recovery_code(self, username, version, recovery_hash):
+        user = self.users.find_one({"username": username})
+        if not user or user.get("auth_version", "0") != version:
             return False
-        result = self.users.update_one(
-            {"username": username},
-            {"$set": {"password_hash": generate_password_hash(new_password)}}
-        )
-        return result.modified_count > 0 or result.matched_count > 0
+        query = {"username": username, "password_hash": user["password_hash"]}
+        result = self.users.update_one(query, {"$set": {"recovery_hash": recovery_hash}})
+        return result.matched_count == 1
 
     def verify_user(self, username, password):
         username = (username or "").strip()
@@ -115,8 +130,17 @@ class MongoManager:
             self.personal_tracks.insert_one(track_data)
         return True
 
+    def owns_vault_file(self, user_id, filename):
+        path = f"/api/vault/stream/{filename}"
+        for track in self.get_user_tracks(user_id):
+            # Only uploaded tracks omit cover_url. Saved catalog URLs cannot grant access.
+            if "cover_url" not in track and urlsplit(track["file_url"]).path == path:
+                return True
+        return False
+
     def get_user_tracks(self, user_id):
-        return list(self.personal_tracks.find({"user_id": user_id}, {"_id": 0}))
+        tracks = self.personal_tracks.find({"user_id": user_id})
+        return [{key: value for key, value in track.items() if key != "_id"} for track in tracks]
 
     # ── global library ────────────────────────────────────────────────────────
 
@@ -240,15 +264,20 @@ class MongoManager:
         result = self.playlists.insert_one(doc)
         return str(result.inserted_id)
 
-    def add_track_to_playlist(self, playlist_id, track_data):
+    def _find_owned_playlist(self, owner):
+        # Mongita find_one short-circuits on _id and skips the owner predicate.
+        return next(iter(self.playlists.find(owner).limit(1)), None)
+
+    def add_track_to_playlist(self, user_id, playlist_id, track_data):
         track_url = track_data.get("file_url") or track_data.get("preview_url", "")
-        # Prevent exact duplicate tracks in the same playlist
-        if self.playlists.find_one(
-            {"_id": ObjectId(playlist_id), "tracks.file_url": track_url}
-        ):
-            return None
-        return self.playlists.update_one(
-            {"_id": ObjectId(playlist_id)},
+        owner = {"_id": ObjectId(playlist_id), "user_id": user_id}
+        playlist = self._find_owned_playlist(owner)
+        if playlist is None:
+            return False
+        if any(track.get("file_url") == track_url for track in playlist.get("tracks", [])):
+            return True
+        result = self.playlists.update_one(
+            owner,
             {"$push": {"tracks": {
                 "track_name": track_data.get("track_name", "Unknown"),
                 "artist_name": track_data.get("artist_name", "Unknown"),
@@ -258,6 +287,7 @@ class MongoManager:
                 "mood_tags": track_data.get("mood_tags", []),
             }}},
         )
+        return result.matched_count == 1
 
     def get_user_playlists(self, user_id):
         return [
@@ -265,33 +295,45 @@ class MongoManager:
             for p in self.playlists.find({"user_id": user_id})
         ]
 
-    def reorder_playlist(self, playlist_id, new_tracks):
+    def reorder_playlist(self, user_id, playlist_id, new_tracks):
         # We assume new_tracks is the perfectly formatted list of track dicts
         return self.playlists.update_one(
-            {"_id": ObjectId(playlist_id)},
+            {"_id": ObjectId(playlist_id), "user_id": user_id},
             {"$set": {"tracks": new_tracks}}
         )
 
-    def delete_playlist(self, playlist_id):
-        return self.playlists.delete_one({"_id": ObjectId(playlist_id)})
+    def delete_playlist(self, user_id, playlist_id):
+        owner = {"_id": ObjectId(playlist_id), "user_id": user_id}
+        if isinstance(self.client, MongoClient):
+            return self.playlists.delete_one(owner)
+        # The compound filter still selects at most one document because _id is unique.
+        return self.playlists.delete_many(owner)
 
-    def toggle_playlist_pin(self, playlist_id):
-        playlist = self.playlists.find_one({"_id": ObjectId(playlist_id)})
-        if playlist:
-            new_status = not playlist.get("is_pinned", False)
-            self.playlists.update_one({"_id": ObjectId(playlist_id)}, {"$set": {"is_pinned": new_status}})
-            return new_status
-        return False
+    def toggle_playlist_pin(self, user_id, playlist_id):
+        owner = {"_id": ObjectId(playlist_id), "user_id": user_id}
+        playlist = self._find_owned_playlist(owner)
+        if playlist is None:
+            return None
+        new_status = not playlist.get("is_pinned", False)
+        result = self.playlists.update_one(owner, {"$set": {"is_pinned": new_status}})
+        return new_status if result.matched_count else None
 
-    def remove_track_from_playlist(self, playlist_id, file_url):
+    def remove_track_from_playlist(self, user_id, playlist_id, file_url):
+        owner = {"_id": ObjectId(playlist_id), "user_id": user_id}
+        if isinstance(self.client, MongoClient):
+            result = self.playlists.update_one(owner, {"$pull": {"tracks": {"file_url": file_url}}})
+            return result.matched_count == 1
+
+        # Mongita supports replacing an array, but does not implement $pull.
+        playlist = self._find_owned_playlist(owner)
+        if playlist is None:
+            return False
+        tracks = [track for track in playlist.get("tracks", []) if track.get("file_url") != file_url]
+        return self.playlists.update_one(owner, {"$set": {"tracks": tracks}}).matched_count == 1
+
+    def update_playlist_name(self, user_id, playlist_id, name):
         return self.playlists.update_one(
-            {"_id": ObjectId(playlist_id)},
-            {"$pull": {"tracks": {"file_url": file_url}}}
-        )
-
-    def update_playlist_name(self, playlist_id, name):
-        return self.playlists.update_one(
-            {"_id": ObjectId(playlist_id)},
+            {"_id": ObjectId(playlist_id), "user_id": user_id},
             {"$set": {"name": name}}
         )
 

@@ -1,10 +1,14 @@
 import { useState } from "react";
 import axios from "axios";
+import { saveSession } from "../api";
 
 export default function AuthScreen({ setAuth }) {
   const [mode, setMode] = useState("login");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [recoveryCode, setRecoveryCode] = useState("");
+  const [registration, setRegistration] = useState(null);
+  const [notice, setNotice] = useState("");
   const [status, setStatus] = useState("idle");
   const [message, setMessage] = useState("");
 
@@ -12,6 +16,11 @@ export default function AuthScreen({ setAuth }) {
 
   const submitLabel = mode === "login" ? "Login" : mode === "register" ? "Register" : "Reset Password";
   const endpoint = mode === "login" ? "/api/auth/login" : mode === "register" ? "/api/auth/register" : "/api/auth/reset_password";
+
+  const finishSignIn = (session) => {
+    saveSession(session);
+    setAuth(session);
+  };
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -22,23 +31,26 @@ export default function AuthScreen({ setAuth }) {
 
     setStatus("loading");
     setMessage("");
+    setNotice("");
 
     try {
       const response = await axios.post(`http://localhost:5000${endpoint}`, {
         username: username.trim(),
         password,
+        ...(mode === "forgot_password" && { recovery_code: recoveryCode.trim() }),
       });
 
       const data = response.data;
       if (data.success) {
         if (mode === "forgot_password") {
-          setMessage("Password successfully reset! You can now login.");
+          setNotice(data.message);
+          setRecoveryCode("");
           setMode("login");
           setPassword("");
         } else {
-          const userObj = { username: data.user?.username || data.username };
-          localStorage.setItem("echomood_user", JSON.stringify(userObj));
-          setAuth(userObj);
+          const session = { username: data.user.username, token: data.token };
+          if (mode === "register") setRegistration({ session, code: data.recovery_code });
+          else finishSignIn(session);
         }
       } else {
         setMessage(data.message || "Something went wrong.");
@@ -51,6 +63,25 @@ export default function AuthScreen({ setAuth }) {
       setStatus("idle");
     }
   };
+
+  if (registration) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-zinc-950 p-6">
+        <div className="w-full max-w-xl space-y-5 rounded-3xl border border-white/10 bg-white/5 p-10">
+          <h1 className="text-3xl font-serif text-white">Save your recovery code</h1>
+          <p className="text-sm text-zinc-300">Copy this one-time code somewhere safe. You can use it to reset your password.</p>
+          <code className="block select-all break-all rounded-xl bg-zinc-950 p-4 text-gold-400">{registration.code}</code>
+          <button
+            type="button"
+            onClick={() => finishSignIn(registration.session)}
+            className="w-full rounded-2xl bg-gold-500 p-4 font-semibold text-black"
+          >
+            Continue
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen flex items-center justify-center p-6 bg-[radial-gradient(circle_at_top,_rgba(99,102,241,0.15),_transparent_50%),linear-gradient(180deg,_#020617,_#09090b)]">
@@ -74,6 +105,9 @@ export default function AuthScreen({ setAuth }) {
               onClick={() => {
                 setMode(option);
                 setMessage("");
+                setNotice("");
+                setPassword("");
+                setRecoveryCode("");
               }}
               className={`px-5 py-2 text-sm uppercase tracking-[0.2em] rounded-full transition ${
                 mode === option
@@ -99,12 +133,28 @@ export default function AuthScreen({ setAuth }) {
               autoComplete="username"
             />
           </div>
+          {mode === "forgot_password" && (
+            <label className="block text-xs uppercase tracking-[0.2em] text-zinc-400">
+              Recovery Code
+              <input
+                value={recoveryCode}
+                onChange={(e) => setRecoveryCode(e.target.value)}
+                className="mt-2 w-full rounded-2xl bg-zinc-950/70 border border-white/10 px-4 py-4 text-white"
+                autoCapitalize="none"
+                spellCheck={false}
+                required
+              />
+            </label>
+          )}
           <div className="relative">
             <label className="block text-xs uppercase tracking-[0.2em] text-zinc-400 mb-2">
               {mode === "forgot_password" ? "New Password" : "Password"}
             </label>
             <input
               type={showPassword ? "text" : "password"}
+              required
+              minLength={mode === "login" ? undefined : 15}
+              maxLength={mode === "login" ? undefined : 128}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="w-full rounded-2xl bg-zinc-950/70 border border-white/10 px-4 py-4 pr-12 text-white outline-none focus:border-gold-500"
@@ -127,11 +177,22 @@ export default function AuthScreen({ setAuth }) {
             </button>
           </div>
 
+          {mode !== "login" && (
+            <p className="text-sm text-zinc-400">Use 15 to 128 characters for your password.</p>
+          )}
+
+          {notice && <p role="status" className="text-sm text-gold-400">{notice}</p>}
+
           {mode === "login" && (
             <div className="text-right mt-1">
               <button 
                 type="button" 
-                onClick={() => setMode("forgot_password")}
+                onClick={() => {
+                  setMode("forgot_password");
+                  setMessage("");
+                  setNotice("");
+                  setPassword("");
+                }}
                 className="text-xs text-gold-500 hover:text-gold-400 transition-colors"
               >
                 Forgot Password?

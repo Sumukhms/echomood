@@ -67,6 +67,7 @@ EchoMood was built from the ground up for speed, aesthetics, and scalable AI int
     # source venv/bin/activate
     
     pip install -r requirements.txt
+    # Set JWT_SECRET in ai-models/.env or your shell environment first.
     python ai_server.py
     ```
     *The backend runs on `http://127.0.0.1:5000`.*
@@ -82,3 +83,11 @@ EchoMood was built from the ground up for speed, aesthetics, and scalable AI int
 ---
 
 *Designed and developed as a next-generation auditory experience.*
+
+## Account security configuration
+
+Generate a server-only signing secret with `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Set `JWT_SECRET` in the backend environment. For local Python runs, use `ai-models/.env`. For Docker Compose, use the project-root `.env`. For Hugging Face Spaces, add it as a Space secret. Keep the same secret across API workers and restarts.
+
+The auth rate limiter uses `RATELIMIT_STORAGE_URI` when set, then `MONGO_URI`, with in-memory counters for local development when neither is configured. Set `AUTH_TRUSTED_PROXY_HOPS` only to the verified number of reverse proxies that set `X-Forwarded-For` and cannot be bypassed. With the default of zero, limits use the direct peer address.
+
+Users must sign in again after rollout. Existing accounts can generate a one-time recovery code from Profile after signing in with their password. New accounts see their code during registration. A password reset consumes the code and invalidates existing sessions. After resetting, users can generate a new code from Profile.

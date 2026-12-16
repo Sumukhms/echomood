@@ -27,7 +27,7 @@ export default function Community({ username, onPlayTrack }) {
     setIsLoading(true);
     setSelectedUser(targetUsername);
     try {
-      const res = await axios.get(`http://localhost:5000/api/community/user/${targetUsername}`);
+      const res = await axios.get(`http://localhost:5000/api/community/user/${encodeURIComponent(targetUsername)}`);
       if (res.data?.success) {
         setUserProfile(res.data.profile);
       }
@@ -69,7 +69,7 @@ export default function Community({ username, onPlayTrack }) {
   const handleBlend = async () => {
     setIsBlending(true);
     try {
-      const res = await axios.get(`http://localhost:5000/api/community/blend?user1=${username}&user2=${selectedUser}`);
+      const res = await axios.get(`http://localhost:5000/api/community/blend?user2=${encodeURIComponent(selectedUser)}`);
       if (res.data?.success && res.data.tracks?.length > 0) {
         onPlayTrack(res.data.tracks[0], res.data.tracks);
         setActivePlaylist({

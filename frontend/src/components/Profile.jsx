@@ -8,6 +8,61 @@ const LANGUAGES = [
   'Arabic', 'Portuguese', 'Bengali', 'Marathi', 'Gujarati', 'Urdu'
 ];
 
+function RecoveryCodeSettings() {
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+
+  const generateCode = async (event) => {
+    event.preventDefault();
+    setPending(true);
+    setCode("");
+    setError("");
+    try {
+      const { data } = await axios.post("http://localhost:5000/api/auth/recovery_code", { password });
+      setCode(data.recovery_code);
+      setPassword("");
+    } catch (requestError) {
+      setError(requestError.response?.data?.message || "Could not generate a recovery code.");
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <section className="mb-4 space-y-3 rounded-xl border border-white/10 p-5">
+      <h2 className="font-semibold text-white">Password recovery</h2>
+      <p className="text-sm text-zinc-400">Generating a recovery code replaces any previous code. Each code can be used once.</p>
+      {code ? (
+        <div className="space-y-3">
+          <p className="text-sm text-zinc-300">Copy this code somewhere safe before closing it.</p>
+          <code className="block select-all break-all rounded-lg bg-zinc-950 p-3 text-gold-400">{code}</code>
+          <button type="button" onClick={() => setCode("")} className="text-sm text-gold-400">Done</button>
+        </div>
+      ) : (
+        <form onSubmit={generateCode} className="flex flex-wrap items-end gap-3">
+          <label className="space-y-1 text-sm text-zinc-300">
+            Current password
+            <input
+              type="password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              required
+              className="block rounded-lg border border-white/10 bg-zinc-950 p-2 text-white"
+            />
+          </label>
+          <button disabled={pending} className="rounded-lg border border-gold-500/30 p-2 text-sm text-gold-400 disabled:opacity-70">
+            {pending ? "Generating…" : "Generate recovery code"}
+          </button>
+        </form>
+      )}
+      {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
+    </section>
+  );
+}
+
 export default function Profile({ username, userProfile, onProfileUpdate, onLogout }) {
   const [selectedLanguages, setSelectedLanguages] = useState(userProfile?.languages || []);
   const [isPublic, setIsPublic] = useState(userProfile?.is_public || false);
@@ -413,6 +468,8 @@ export default function Profile({ username, userProfile, onProfileUpdate, onLogo
       >
         {isSaving ? "Saving..." : "Save Preferences"}
       </button>
+
+      <RecoveryCodeSettings />
 
       <button
         onClick={onLogout}

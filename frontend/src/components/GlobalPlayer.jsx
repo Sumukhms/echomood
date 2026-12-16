@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import axios from "axios";
 import LiveLyrics from "./LiveLyrics";
+import { apiBaseUrl } from "../api";
 
 function formatTime(totalSeconds) {
   if (!Number.isFinite(totalSeconds) || totalSeconds < 0) return "0:00";
@@ -15,11 +16,6 @@ function isYouTube(url) {
     (url.includes("youtube.com") || url.includes("youtu.be") || url.includes("youtube.com/embed/"))
   );
 }
-
-const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || 
-  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1' 
-    ? 'http://localhost:5000' 
-    : 'https://sumukh25-echomood-api.hf.space');
 
 // Repeat-one, or repeat-all with a single track: replay the current song instead of advancing
 const shouldRestartCurrent = (repeatMode, queueLength) =>
@@ -376,6 +372,26 @@ export default function GlobalPlayer({
   useEffect(() => {
     advanceTriggeredRef.current = false;
     if (!trackUrl) return;
+
+    const trackPath = URL.canParse(trackUrl, apiBaseUrl) ? new URL(trackUrl, apiBaseUrl).pathname : "";
+    if (trackPath.startsWith("/api/vault/stream/")) {
+      const controller = new AbortController();
+      let objectUrl;
+      axios.get(apiBaseUrl + trackPath, { responseType: "blob", signal: controller.signal })
+        .then(({ data }) => {
+          if (controller.signal.aborted) return;
+          objectUrl = URL.createObjectURL(data);
+          setResolvedUrl(objectUrl);
+          setIsPlaying(true);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setAudioError(true);
+        });
+      return () => {
+        controller.abort();
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+      };
+    }
 
     if (isPreviewUrl(trackUrl) && currentTrack?.track_name) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -817,7 +833,7 @@ export default function GlobalPlayer({
       <audio
         ref={audioRef}
         crossOrigin="anonymous"
-        src={!isExternal && resolvedUrl ? (resolvedUrl.includes("localhost") || resolvedUrl.startsWith("/") || resolvedUrl.includes("echomood-api") ? resolvedUrl : `${apiBaseUrl}/api/proxy/audio?url=${encodeURIComponent(resolvedUrl)}`) : undefined}
+        src={!isExternal && resolvedUrl ? (resolvedUrl.startsWith("blob:") || resolvedUrl.includes("localhost") || resolvedUrl.startsWith("/") || resolvedUrl.includes("echomood-api") ? resolvedUrl : `${apiBaseUrl}/api/proxy/audio?url=${encodeURIComponent(resolvedUrl)}`) : undefined}
         onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
         onTimeUpdate={(e) => {
           const newTime = e.currentTarget.currentTime || 0;

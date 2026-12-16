@@ -1,4 +1,5 @@
 import os
+from bson import ObjectId
 import uuid
 import json
 import cv2
@@ -6,9 +7,10 @@ import numpy as np
 import time
 import requests
 import concurrent.futures
-from flask import Flask, request, jsonify, send_from_directory, Response
+from flask import Flask, g, request, jsonify, send_from_directory, Response
 from flask_cors import CORS
 from werkzeug.middleware.proxy_fix import ProxyFix
+from account_auth import configure_account_auth
 from database import MongoManager
 from music_recommender import RegionalMusicRecommender
 from voice_analyzer import VoiceEmotionAnalyzer
@@ -17,9 +19,9 @@ from text_analyzer import ImprovedTextAnalyzer
 import audio_tagger
 
 app = Flask(__name__)
-# Behind Hugging Face / nginx TLS termination: trust X-Forwarded-Proto/Host so
-# request.host_url is https:// (vault stream URLs would otherwise be blocked as mixed content)
-app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
+app.wsgi_app = ProxyFix(
+    app.wsgi_app, x_proto=1, x_host=1, x_for=int(os.getenv("AUTH_TRUSTED_PROXY_HOPS", "0")),
+)
 app.config["JSON_SORT_KEYS"] = False
 CORS(app)
 
@@ -31,6 +33,7 @@ os.makedirs(app.config["VAULT_FOLDER"], exist_ok=True)
 print("Booting up AI Brain...")
 recommender = RegionalMusicRecommender()
 db_manager = MongoManager()
+configure_account_auth(app, db_manager)
 voice_analyzer = VoiceEmotionAnalyzer(device_id=None)
 face_analyzer = FacialEmotionAnalyzer()
 text_analyzer = ImprovedTextAnalyzer()
@@ -69,44 +72,6 @@ def health_check():
 def index():
     return "<h1>EchoMood API is Running Successfully!</h1><p>The backend is fully online.</p>"
 
-@app.route("/api/auth/register", methods=["POST"])
-def register_user():
-    payload = request.get_json(silent=True) or {}
-    username = (payload.get("username") or "").strip()
-    password = payload.get("password") or ""
-    if not username or not password:
-        return jsonify({"success": False, "message": "Username and password are required."}), 400
-    registered = db_manager.register_user(username, password)
-    if not registered:
-        return jsonify({"success": False, "message": "Username already exists."}), 409
-    return jsonify({"success": True, "user": {"username": username}})
-
-
-@app.route("/api/auth/login", methods=["POST"])
-def login_user():
-    payload = request.get_json(silent=True) or {}
-    username = (payload.get("username") or "").strip()
-    password = payload.get("password") or ""
-    if not username or not password:
-        return jsonify({"success": False, "message": "Username and password are required."}), 400
-    user = db_manager.verify_user(username, password)
-    if not user:
-        return jsonify({"success": False, "message": "Invalid username or password."}), 401
-    return jsonify({"success": True, "user": {"username": username}, "token": username})
-
-
-@app.route("/api/auth/reset_password", methods=["POST"])
-def reset_password():
-    payload = request.get_json(silent=True) or {}
-    username = (payload.get("username") or "").strip()
-    new_password = payload.get("password") or ""
-    if not username or not new_password:
-        return jsonify({"success": False, "message": "Username and new password are required."}), 400
-    success = db_manager.reset_password(username, new_password)
-    if not success:
-        return jsonify({"success": False, "message": "Username not found or update failed."}), 404
-    return jsonify({"success": True, "message": "Password successfully reset."})
-
 # ── Proxy ───────────────────────────────────────────────────────────────────
 
 @app.route("/api/proxy/audio", methods=["GET"])
@@ -140,9 +105,7 @@ def proxy_audio():
 
 @app.route("/api/profile", methods=["GET"])
 def get_profile():
-    username = (request.args.get("username") or "").strip()
-    if not username:
-        return jsonify({"success": False, "message": "Username required"}), 400
+    username = g.username
     profile_data = db_manager.get_user_profile(username)
     return jsonify({"success": True, "preferences": profile_data["preferences"], "is_public": profile_data["is_public"]})
 
@@ -150,11 +113,9 @@ def get_profile():
 def update_profile():
     global HOME_CACHE
     payload = request.get_json(silent=True) or {}
-    username = (payload.get("username") or "").strip()
+    username = g.username
     preferences = payload.get("preferences", {"languages": []})
     is_public = payload.get("is_public", None)
-    if not username:
-        return jsonify({"success": False, "message": "Username required"}), 400
     db_manager.update_user_profile(username, preferences, is_public)
     
     # Invalidate cached library for this user
@@ -180,13 +141,15 @@ def get_community_user_profile(username):
 
 @app.route("/api/community/blend", methods=["GET"])
 def blend_profiles():
-    username1 = request.args.get("user1")
+    username1 = g.username
     username2 = request.args.get("user2")
-    if not username1 or not username2:
-        return jsonify({"success": False, "message": "Both users required"}), 400
+    if not username2:
+        return jsonify({"success": False, "message": "Choose a user to blend with"}), 400
 
     profile1 = db_manager.get_user_profile(username1) or {}
-    profile2 = db_manager.get_user_profile(username2) or {}
+    profile2 = db_manager.get_public_user_profile(username2)
+    if profile2 is None:
+        return jsonify({"success": False, "message": "User not found or not public"}), 404
     
     prefs1 = profile1.get("preferences", {})
     prefs2 = profile2.get("preferences", {})
@@ -196,12 +159,10 @@ def blend_profiles():
     langs2 = prefs2.get("languages", ["English"])
     combined_langs = list(dict.fromkeys(langs1 + langs2))
     
-    # Extract most recent moods (get_mood_history returns newest first)
-    history1 = db_manager.get_mood_history(username1, limit=1)
-    history2 = db_manager.get_mood_history(username2, limit=1)
-
-    mood1 = (history1[0].get("mood") or "happy") if history1 else "happy"
-    mood2 = (history2[0].get("mood") or "happy") if history2 else "happy"
+    # Only the signed-in listener has granted access to their mood history.
+    history = db_manager.get_mood_history(username1, limit=1)
+    mood1 = (history[0].get("mood") or "happy") if history else "happy"
+    mood2 = "happy"
     
     # Simple blend logic: just use mood1 for the first half, mood2 for second half, 
     # but we can just ask the recommender for both. Wait, recommender takes a single string.
@@ -268,10 +229,10 @@ def analyze_voice():
         if os.path.exists(file_path):
             os.remove(file_path)
 
-    username = (request.form.get("username") or "").strip()
-    skipped_tracks = db_manager.get_user_skips(username) if username else []
+    username = g.username
+    skipped_tracks = db_manager.get_user_skips(username)
 
-    if username and detected_mood != "blocked":
+    if detected_mood != "blocked":
         db_manager.log_mood_history(username, detected_mood, "voice")
 
     if detected_mood == "blocked":
@@ -294,7 +255,7 @@ def analyze_text():
         user_languages = ["Hindi"]
     user_languages = [str(l).strip() for l in user_languages if str(l).strip()] or ["Hindi"]
 
-    username = (payload.get("username") or "").strip()
+    username = g.username
     skipped_tracks = db_manager.get_user_skips(username) if username else []
 
     detected_mood = voice_analyzer.analyze_text(text)
@@ -322,7 +283,7 @@ def analyze_face():
     if frame is None:
         return jsonify({"error": "Invalid image data — could not decode frame"}), 400
 
-    username = (request.form.get("username") or "").strip()
+    username = g.username
     skipped_tracks = db_manager.get_user_skips(username) if username else []
 
     result = face_analyzer.analyze_frame(frame)
@@ -332,8 +293,7 @@ def analyze_face():
     else:
         detected_mood = result.get("mood", "calm")
 
-    if username:
-        db_manager.log_mood_history(username, detected_mood, "face")
+    db_manager.log_mood_history(username, detected_mood, "face")
 
     songs = recommender.get_recommendations(detected_mood, languages=user_languages, limit=6, skipped_tracks=skipped_tracks)
     explanation = generate_ai_explanation(detected_mood)
@@ -344,13 +304,13 @@ def analyze_face():
 @app.route("/api/feedback", methods=["POST"])
 def record_feedback():
     payload = request.get_json(silent=True) or {}
-    username = payload.get("username")
+    username = g.username
     track_name = payload.get("track_name")
     artist_name = payload.get("artist_name")
     mood = payload.get("mood")
     action = payload.get("action")
 
-    if not username or not track_name or not action:
+    if not track_name or not action:
         return jsonify({"success": False, "error": "Missing fields"}), 400
 
     db_manager.record_feedback(username, track_name, artist_name, mood, action)
@@ -359,9 +319,7 @@ def record_feedback():
 
 @app.route("/api/mood/history", methods=["GET"])
 def get_mood_history_route():
-    username = request.args.get("username", "").strip()
-    if not username:
-        return jsonify({"error": "username parameter is required"}), 400
+    username = g.username
     history = db_manager.get_mood_history(username)
     return jsonify({"success": True, "history": history})
 
@@ -371,14 +329,12 @@ def get_mood_history_route():
 @app.route("/api/vault/save_track", methods=["POST"])
 def save_api_track_to_vault():
     payload = request.get_json(silent=True) or {}
-    username = (payload.get("username") or "").strip()
+    username = g.username
     track_name = (payload.get("track_name") or "").strip()
     artist_name = (payload.get("artist_name") or "").strip()
     preview_url = (payload.get("preview_url") or "").strip()
     mood = (payload.get("mood") or "calm").strip()
 
-    if not username:
-        return jsonify({"error": "Username is required."}), 400
     if not track_name or not artist_name or not preview_url:
         return jsonify({"error": "Missing required track fields."}), 400
 
@@ -395,17 +351,15 @@ def upload_to_vault():
     track_name = (request.form.get("track_name") or "Unknown Track").strip()
     artist_name = (request.form.get("artist_name") or "Unknown Artist").strip()
     moods = (request.form.get("moods") or "calm").strip()
-    username = (request.form.get("username") or "").strip()
+    username = g.username
 
-    if not username:
-        return jsonify({"error": "Username is required."}), 400
 
     ext = audio_file.filename.rsplit(".", 1)[-1] if "." in audio_file.filename else "mp3"
     unique_filename = f"{uuid.uuid4().hex}.{ext}"
     filepath = os.path.join(app.config["VAULT_FOLDER"], unique_filename)
     audio_file.save(filepath)
 
-    file_url = f"{request.host_url.rstrip('/')}/api/vault/stream/{unique_filename}"
+    file_url = f"/api/vault/stream/{unique_filename}"
     mood_list = [m.strip().lower() for m in moods.split(",") if m.strip()]
     
     # Run the acoustic mood analyzer
@@ -424,14 +378,14 @@ def upload_to_vault():
 
 @app.route("/api/vault/stream/<filename>")
 def stream_vault_audio(filename):
-    return send_from_directory(app.config["VAULT_FOLDER"], filename)
+    if not db_manager.owns_vault_file(g.username, filename):
+        return jsonify(error="Track not found"), 404
+    return send_from_directory(app.config["VAULT_FOLDER"], filename, as_attachment=True)
 
 
 @app.route("/api/vault/tracks", methods=["GET"])
 def get_vault_tracks():
-    username = (request.args.get("username") or "").strip()
-    if not username:
-        return jsonify({"error": "Username is required."}), 400
+    username = g.username
     tracks = db_manager.get_user_tracks(username)
     return jsonify({"success": True, "tracks": tracks})
 
@@ -603,8 +557,8 @@ def fetch_jiosaavn_category(query, limit=10):
 @app.route("/api/library/home", methods=["GET"])
 def get_library_home():
     global HOME_CACHE
-    username = (request.args.get("username") or "").strip()
-    cache_key = username if username else "__guest__"
+    username = g.username
+    cache_key = username
     
     now = time.time()
     # Check cache expiration (1 min)
@@ -930,29 +884,27 @@ def get_lyrics():
 
 @app.route("/api/favorites/all", methods=["GET"])
 def get_favorites():
-    username = (request.args.get("username") or "").strip()
-    if not username:
-        return jsonify({"success": False, "error": "Username required"}), 400
+    username = g.username
     favs = db_manager.get_user_favorites(username)
     return jsonify({"success": True, "favorites": favs})
 
 @app.route("/api/favorites/add", methods=["POST"])
 def add_favorite():
     data = request.get_json(silent=True) or {}
-    username = (data.get("username") or "").strip()
+    username = g.username
     track = data.get("track")
-    if not username or not track:
-        return jsonify({"success": False, "error": "Username and track required"}), 400
+    if not track:
+        return jsonify({"success": False, "error": "Track is required"}), 400
     db_manager.add_to_favorites(username, track)
     return jsonify({"success": True})
 
 @app.route("/api/favorites/remove", methods=["POST"])
 def remove_favorite():
     data = request.get_json(silent=True) or {}
-    username = (data.get("username") or "").strip()
+    username = g.username
     file_url = data.get("file_url")
-    if not username or not file_url:
-        return jsonify({"success": False, "error": "Username and file_url required"}), 400
+    if not file_url:
+        return jsonify({"success": False, "error": "file_url is required"}), 400
     db_manager.remove_from_favorites(username, file_url)
     return jsonify({"success": True})
 
@@ -961,10 +913,8 @@ def remove_favorite():
 @app.route("/api/playlists/create", methods=["POST"])
 def create_user_playlist():
     data = request.get_json(silent=True) or {}
-    username = (data.get("username") or "").strip()
+    username = g.username
     name = (data.get("name") or "New Playlist").strip()
-    if not username:
-        return jsonify({"success": False, "message": "Username required"}), 400
     playlist_id = db_manager.create_playlist(username, name)
     return jsonify({"success": True, "playlist_id": str(playlist_id)})
 
@@ -972,11 +922,9 @@ def create_user_playlist():
 @app.route("/api/playlists/generate", methods=["POST"])
 def generate_ai_playlist():
     payload = request.get_json(silent=True) or {}
-    username = (payload.get("username") or "").strip()
+    username = g.username
     prompt = (payload.get("prompt") or "Vibes").strip()
     
-    if not username:
-        return jsonify({"success": False, "error": "Username required"}), 400
         
     detected_mood = text_analyzer.analyze_text_mood(prompt)
     if detected_mood == "blocked":
@@ -993,7 +941,7 @@ def generate_ai_playlist():
     playlist_id = db_manager.create_playlist(username, f"{prompt} Mix", cover_url)
     
     for song in songs:
-        db_manager.add_track_to_playlist(str(playlist_id), song)
+        db_manager.add_track_to_playlist(username, str(playlist_id), song)
         
     return jsonify({
         "success": True, 
@@ -1009,20 +957,21 @@ def add_to_playlist():
     data = request.get_json(silent=True) or {}
     playlist_id = data.get("playlist_id")
     track_data = data.get("track")
-    if not playlist_id or not track_data:
+    if not isinstance(playlist_id, str) or not ObjectId.is_valid(playlist_id) or not track_data:
         return jsonify({"success": False, "message": "playlist_id and track are required"}), 400
-    db_manager.add_track_to_playlist(playlist_id, track_data)
+    if not db_manager.add_track_to_playlist(g.username, playlist_id, track_data):
+        return jsonify(success=False, message="Playlist not found"), 404
     return jsonify({"success": True, "message": "Added to playlist"})
 
 @app.route("/api/playlists/save_ai", methods=["POST"])
 def save_ai_playlist():
     data = request.get_json(silent=True) or {}
-    username = data.get("username")
+    username = g.username
     name = data.get("name")
     tracks = data.get("tracks")
     cover_url = data.get("cover_url")
     
-    if not username or not name or not tracks:
+    if not name or not tracks:
         return jsonify({"success": False, "message": "Missing required fields"}), 400
         
     playlist_id = db_manager.save_ai_playlist(username, name, tracks, cover_url)
@@ -1031,9 +980,7 @@ def save_ai_playlist():
 
 @app.route("/api/playlists/all", methods=["GET"])
 def fetch_playlists():
-    username = (request.args.get("username") or "").strip()
-    if not username:
-        return jsonify([])
+    username = g.username
     return jsonify(db_manager.get_user_playlists(username))
 
 
@@ -1041,18 +988,21 @@ def fetch_playlists():
 def delete_playlist():
     data = request.get_json(silent=True) or {}
     playlist_id = data.get("playlist_id")
-    if not playlist_id:
+    if not isinstance(playlist_id, str) or not ObjectId.is_valid(playlist_id):
         return jsonify({"success": False, "message": "playlist_id is required"}), 400
-    db_manager.delete_playlist(playlist_id)
+    if not db_manager.delete_playlist(g.username, playlist_id).deleted_count:
+        return jsonify(success=False, message="Playlist not found"), 404
     return jsonify({"success": True, "message": "Playlist deleted"})
 
 @app.route("/api/playlists/toggle_pin", methods=["POST"])
 def toggle_playlist_pin():
     data = request.get_json(silent=True) or {}
     playlist_id = data.get("playlist_id")
-    if not playlist_id:
+    if not isinstance(playlist_id, str) or not ObjectId.is_valid(playlist_id):
         return jsonify({"success": False, "message": "playlist_id is required"}), 400
-    new_status = db_manager.toggle_playlist_pin(playlist_id)
+    new_status = db_manager.toggle_playlist_pin(g.username, playlist_id)
+    if new_status is None:
+        return jsonify(success=False, message="Playlist not found"), 404
     return jsonify({"success": True, "is_pinned": new_status})
 
 @app.route("/api/playlists/reorder", methods=["POST"])
@@ -1060,9 +1010,10 @@ def reorder_playlist():
     data = request.get_json(silent=True) or {}
     playlist_id = data.get("playlist_id")
     new_tracks = data.get("tracks")
-    if not playlist_id or new_tracks is None:
+    if not isinstance(playlist_id, str) or not ObjectId.is_valid(playlist_id) or new_tracks is None:
         return jsonify({"success": False, "message": "playlist_id and tracks are required"}), 400
-    db_manager.reorder_playlist(playlist_id, new_tracks)
+    if not db_manager.reorder_playlist(g.username, playlist_id, new_tracks).matched_count:
+        return jsonify(success=False, message="Playlist not found"), 404
     return jsonify({"success": True, "message": "Playlist reordered"})
 
 
@@ -1071,9 +1022,10 @@ def remove_playlist_track():
     data = request.get_json(silent=True) or {}
     playlist_id = data.get("playlist_id")
     file_url = data.get("file_url")
-    if not playlist_id or not file_url:
+    if not isinstance(playlist_id, str) or not ObjectId.is_valid(playlist_id) or not file_url:
         return jsonify({"success": False, "message": "playlist_id and file_url are required"}), 400
-    db_manager.remove_track_from_playlist(playlist_id, file_url)
+    if not db_manager.remove_track_from_playlist(g.username, playlist_id, file_url):
+        return jsonify(success=False, message="Playlist not found"), 404
     return jsonify({"success": True, "message": "Track removed from playlist"})
 
 
@@ -1082,16 +1034,17 @@ def update_playlist_name():
     data = request.get_json(silent=True) or {}
     playlist_id = data.get("playlist_id")
     name = (data.get("name") or "").strip()
-    if not playlist_id or not name:
+    if not isinstance(playlist_id, str) or not ObjectId.is_valid(playlist_id) or not name:
         return jsonify({"success": False, "message": "playlist_id and name are required"}), 400
-    db_manager.update_playlist_name(playlist_id, name)
+    if not db_manager.update_playlist_name(g.username, playlist_id, name).matched_count:
+        return jsonify(success=False, message="Playlist not found"), 404
     return jsonify({"success": True, "message": "Playlist name updated"})
 
 
 @app.route("/api/radio/next", methods=["POST"])
 def next_radio_tracks():
     payload = request.get_json(silent=True) or {}
-    username = (payload.get("username") or "").strip()
+    username = g.username
     seed_mood = (payload.get("seed_mood") or "calm").strip()
     seed_source = (payload.get("seed_source") or "").strip()
     
@@ -1119,7 +1072,7 @@ def dj_next():
     payload = request.get_json(silent=True) or {}
     energy = int(payload.get("energy", 50))  # 0-100
     vibe = int(payload.get("vibe", 50))      # 0-100 (sad→happy)
-    username = (payload.get("username") or "").strip()
+    username = g.username
     
     # Map energy+vibe to mood
     if energy > 70 and vibe > 60:
@@ -1152,7 +1105,7 @@ def dj_next():
     source = (payload.get("source") or "global").strip().lower()
     skipped_tracks = db_manager.get_user_skips(username) if username else []
     
-    if source == "library" and username:
+    if source == "library":
         # Fetch library tracks
         library_tracks = []
         
@@ -1213,8 +1166,7 @@ def generate_party_code():
 
 @app.route("/api/party/create", methods=["POST"])
 def create_party():
-    payload = request.get_json(silent=True) or {}
-    username = payload.get("username", "Host")
+    username = g.username
     
     code = generate_party_code()
     PARTY_SESSIONS[code] = {
@@ -1232,7 +1184,7 @@ def create_party():
 @app.route("/api/party/join", methods=["POST"])
 def join_party():
     payload = request.get_json(silent=True) or {}
-    username = payload.get("username", "Guest")
+    username = g.username
     code = (payload.get("code") or "").upper()
     
     if code not in PARTY_SESSIONS:
@@ -1243,14 +1195,19 @@ def join_party():
         
     return jsonify({"success": True, "session": PARTY_SESSIONS[code]})
 
+def is_party_member(code, username):
+    session = PARTY_SESSIONS.get(code)
+    return session is not None and (session["host"] == username or username in session["guests"])
+
+
 @app.route("/api/party/sync", methods=["POST"])
 def sync_party():
     payload = request.get_json(silent=True) or {}
     code = (payload.get("code") or "").upper()
-    username = payload.get("username")
+    username = g.username
     
-    if code not in PARTY_SESSIONS:
-        return jsonify({"success": False, "error": "Invalid code"}), 404
+    if not is_party_member(code, g.username):
+        return jsonify({"success": False, "error": "Party not found"}), 404
         
     session = PARTY_SESSIONS[code]
     
@@ -1276,11 +1233,12 @@ def party_add():
     payload = request.get_json(silent=True) or {}
     code = (payload.get("code") or "").upper()
     track = payload.get("track")
-    if code not in PARTY_SESSIONS:
-        return jsonify({"success": False, "error": "Invalid code"}), 404
+    if not is_party_member(code, g.username):
+        return jsonify({"success": False, "error": "Party not found"}), 404
     if not track:
         return jsonify({"success": False, "error": "Missing track"}), 400
     track["upvotes"] = 0
+    track["voted_by"] = []
     PARTY_SESSIONS[code].setdefault("queue", []).append(track)
     return jsonify({"success": True, "queue": PARTY_SESSIONS[code]["queue"]})
 
@@ -1289,10 +1247,10 @@ def party_upvote():
     payload = request.get_json(silent=True) or {}
     code = (payload.get("code") or "").upper()
     track_index = payload.get("track_index")
-    username = payload.get("username", "Anonymous")
+    username = g.username
     
-    if code not in PARTY_SESSIONS:
-        return jsonify({"success": False, "error": "Invalid code"}), 404
+    if not is_party_member(code, g.username):
+        return jsonify({"success": False, "error": "Party not found"}), 404
         
     queue = PARTY_SESSIONS[code].get("queue", [])
     if track_index is None or track_index < 0 or track_index >= len(queue):
@@ -1317,11 +1275,11 @@ def party_upvote():
 def party_chat():
     payload = request.get_json(silent=True) or {}
     code = (payload.get("code") or "").upper()
-    username = payload.get("username", "Anonymous")
+    username = g.username
     text = (payload.get("text") or "").strip()
     
-    if code not in PARTY_SESSIONS:
-        return jsonify({"success": False, "error": "Invalid code"}), 404
+    if not is_party_member(code, g.username):
+        return jsonify({"success": False, "error": "Party not found"}), 404
     if not text:
         return jsonify({"success": False, "error": "Message is empty"}), 400
         
@@ -1340,9 +1298,7 @@ def party_chat():
 
 @app.route("/api/wrapped", methods=["GET"])
 def get_wrapped():
-    username = request.args.get("username", "").strip()
-    if not username:
-        return jsonify({"success": False, "error": "Username required"}), 400
+    username = g.username
         
     mood_history = db_manager.get_mood_history(username)
     mood_counts = {}
