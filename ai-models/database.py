@@ -17,7 +17,8 @@ class MongoManager:
     def __init__(self):
         self.mongo_uri = os.getenv("MONGO_URI", "mongodb://localhost:27017/")
         try:
-            self.client = MongoClient(self.mongo_uri, serverSelectionTimeoutMS=2000)
+            timeout = 15000 if os.getenv("MONGO_URI") else 2000
+            self.client = MongoClient(self.mongo_uri, serverSelectionTimeoutMS=timeout)
             self.client.server_info()
             print("MongoDB Connected Successfully!")
         except Exception as e:
@@ -389,8 +390,11 @@ class MongoManager:
         })
         return True
 
-    def get_user_skips(self, username):
-        skips = self.db["feedback"].find({"username": username, "action": "skip"})
+    def get_user_skips(self, username, mood=None):
+        criteria = {"username": username, "action": "skip"}
+        if mood:
+            criteria["mood"] = str(mood).strip().lower()
+        skips = self.db["feedback"].find(criteria)
         return [skip.get("track_name") for skip in skips if skip.get("track_name")]
 
     def log_mood_history(self, username, mood, source):

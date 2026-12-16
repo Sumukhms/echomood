@@ -1,0 +1,197 @@
+"""Private listening history, mood preferences and catalog-backed DJ mixes."""
+import base64
+import hashlib
+import uuid
+import re
+from collections import Counter
+from datetime import datetime, timezone
+
+from flask import Blueprint, g, jsonify, request
+from pymongo import MongoClient
+from pymongo.errors import DuplicateKeyError
+
+from regional_catalog import LANGUAGES, tags_for
+from mood_journey import POINTS
+
+CONTEXTS = {
+    "focused": r"exam|concentrat\w*|studying|coding|work\b|focus\w*",
+    "calm": r"unwind|relax\w*|anxious|stress\w*|late night|gentler|calmer|mellow",
+    "happy": r"happier|cheer\w*|lift my mood|brighter",
+    "energetic": r"gym|running|faster|pump|drive|energy",
+    "nostalgic": r"throwback|nostalgic|retro",
+    "sleepy": r"bedtime|sleep\w*",
+}
+
+
+def interpret(text, context, fallback):
+    phrase = text.casefold().replace("-", " ")
+    languages = [lang for lang in LANGUAGES if re.search(r"\b" + lang.lower() + r"\b", phrase)]
+    mood = next((m for m, pattern in CONTEXTS.items() if re.search(pattern, phrase)), None)
+    tags = tags_for(phrase)
+    followup = bool(re.search(r"\b(more|same|again|instead|this|that|another|now|but|switch)\b", phrase))
+    if not languages and (followup or mood or len(phrase.split()) < 4):
+        languages = [lang for lang in LANGUAGES if lang in context.get("languages", [])]
+    mood = mood or (tags[0] if tags else context.get("mood") if followup else fallback)
+    return mood if mood in POINTS else "calm", languages
+
+
+def listening_pages(manager, catalog, analyzer):
+    api = Blueprint("listening", __name__, url_prefix="/api/listening")
+    plays = manager.db["listening"]
+    if isinstance(manager.client, MongoClient):
+        plays.create_index([("username", 1), ("at", -1)])
+        plays.create_index("at", expireAfterSeconds=90 * 86400)
+
+    def recent():
+        return list(plays.find({"username": g.username}).sort("at", -1).limit(100))
+
+    @api.post("/play")
+    def play():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not isinstance(data.get("track"), dict):
+            return jsonify(message="Missing track"), 400
+        source = data["track"]
+        track = {k: source[k][:2048] for k in ("track_name", "artist_name", "file_url", "cover_url", "video_id", "mood")
+                 if isinstance(source.get(k), str)}
+        event = data.get("event")
+        if not track.get("track_name") or not track.get("file_url") or not isinstance(event, str) or not 8 <= len(event) <= 80:
+            return jsonify(message="Missing playback details"), 400
+        tags = source.get("mood_tags")
+        mood = track.get("mood") or next((m for m in POINTS if isinstance(tags, list) and m in tags), "")
+        if isinstance(source.get("mix_id"), str):
+            track["mix_id"] = source["mix_id"][:40]
+        track["mood"] = mood if mood in POINTS else ""
+        identifier = hashlib.sha256(f"{g.username}\0{event}".encode()).hexdigest()
+        try:
+            plays.insert_one({"_id": identifier, "username": g.username, "track": track,
+                              "at": datetime.now(timezone.utc)})
+        except DuplicateKeyError:
+            pass
+        return jsonify(success=True)
+
+    @api.get("/history")
+    def history():
+        return jsonify(tracks=[{**row["track"], "played_at": row["at"].strftime("%Y-%m-%dT%H:%M:%SZ")}
+                               for row in recent()])
+
+    @api.delete("/history")
+    def clear():
+        plays.delete_many({"username": g.username})
+        return jsonify(success=True)
+
+    @api.post("/outcome")
+    def outcome():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or data.get("rating") not in ("better", "same", "worse"):
+            return jsonify(message="Choose a rating."), 400
+        identifier = data.get("mix_id")
+        if not isinstance(identifier, str) or not re.fullmatch("[0-9a-f]{32}", identifier):
+            return jsonify(message="Invalid mix."), 400
+        result = plays.update_many({"username": g.username, "track.mix_id": identifier},
+                                   {"$set": {"rating": data["rating"]}})
+        if not result.matched_count:
+            return jsonify(message="Listen to this mix for five seconds before rating it."), 409
+        return jsonify(success=True)
+
+    def mix(mood, languages, daily=False, avoid=()):
+        if catalog.discovery is None:
+            return [], ""
+        records = recent()
+        history = [row["track"] for row in records]
+        likes = manager.get_user_favorites(g.username)
+        affinity = Counter()
+        for weight, items in [(1, history), (4, likes)]:
+            for song in items:
+                artist = song.get("artist_name")
+                if isinstance(artist, str) and artist:
+                    in_mood = mood == song.get("mood") or mood in (song.get("mood_tags") or [])
+                    affinity[artist] += weight * (3 if in_mood else 1)
+        outcomes = Counter()
+        for row in records:
+            track = row["track"]
+            if track.get("mood") == mood and track.get("artist_name"):
+                outcomes[track["artist_name"]] += {"better": 2, "worse": -3}.get(row.get("rating"), 0)
+        skipped = {str(t).casefold() for t in manager.get_user_skips(g.username, mood)}
+        criteria = {"matched": True, "languages": {"$in": languages} if languages else {"$exists": True}}
+        seed = f"{g.username}:{mood}:{datetime.now(timezone.utc).date()}"
+        if daily:
+            # Rotate the indexed window through YouTube IDs, wrapping at the end.
+            pivot = "yt:" + base64.urlsafe_b64encode(hashlib.sha256(seed.encode()).digest()).decode()[:11]
+            pool = list(catalog.discovery.find({**criteria, "key": {"$gte": pivot}}).sort("key", 1).limit(1500))
+            if len(pool) < 1500:
+                pool.extend(catalog.discovery.find({**criteria, "key": {"$lt": pivot}})
+                            .sort("key", 1).limit(1500 - len(pool)))
+        else:
+            pool = list(catalog.discovery.aggregate([{"$match": criteria}, {"$sample": {"size": 500}}]))
+        if not pool:
+            return [], ""
+        # Include familiar tracks even when a large regional sample misses them.
+        familiar = [t.get("file_url") for t in likes + history if isinstance(t.get("file_url"), str)]
+        if familiar:
+            pool.extend(catalog.discovery.find({**criteria, "file_url": {"$in": familiar[:100]}}))
+        previous = {t["file_url"] for t in history[:12]}
+        def score(t):
+            jitter = int(hashlib.sha256((seed + t["video_id"]).encode()).hexdigest()[:4], 16) / 65536
+            return (5 * (mood in t.get("mood_tags", [])) + min(3, affinity[t["artist_name"]] / 3)
+                    + max(-5, min(3, outcomes[t["artist_name"]])) - 4 * (t["file_url"] in previous) + jitter)
+        counts = Counter()
+        selected = []
+        used = set(avoid)
+        for item in sorted(pool, key=score, reverse=True):
+            artist = item["artist_name"]
+            if item["track_name"].casefold() in skipped or item["file_url"] in used or counts[artist] >= 3:
+                continue
+            used.add(item["file_url"])
+            counts[artist] += 1
+            track = {k: item[k] for k in ("track_name", "artist_name", "file_url", "cover_url", "video_id", "mood_tags")}
+            selected.append({**track, "mood": mood})
+            if len(selected) >= (18 if daily else 10):
+                break
+        favorite = next((artist for artist in counts if affinity[artist]), None)
+        reason = f"Featuring {favorite} from your listening and likes." if favorite else "Selected from the regional catalog."
+        helpful = next((artist for artist in counts if outcomes[artist] > 0), None)
+        if helpful:
+            reason = f"You felt better after a {mood} mix featuring {helpful}."
+        return selected, reason
+
+    @api.get("/daily")
+    def daily():
+        prefs = manager.get_user_profile(g.username).get("preferences", {})
+        langs = [lang for lang in LANGUAGES if lang in prefs.get("languages", [])]
+        moods = Counter(row["track"]["mood"] for row in recent() if row["track"].get("mood"))
+        mood = moods.most_common(1)[0][0] if moods else "happy"
+        tracks, reason = mix(mood, langs, daily=True)
+        if not tracks and langs:
+            tracks, reason = mix(mood, [], daily=True)
+        return jsonify(tracks=tracks, reason=reason, mood=mood)
+
+    @api.post("/dj")
+    def dj():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not isinstance(data.get("text"), str) or not data["text"].strip():
+            return jsonify(message="Describe the music you want."), 400
+        text = data["text"].strip()[:400]
+        context = data.get("context") or {}
+        if (not isinstance(context, dict) or not isinstance(context.get("languages", []), list)
+                or not isinstance(context.get("mood", ""), str)):
+            return jsonify(message="Invalid mix settings."), 400
+        fallback = analyzer.analyze_text(text)
+        if fallback == "blocked":
+            return jsonify(message="Try describing the music another way."), 400
+        mood, langs = interpret(text, context, fallback)
+        prefs = manager.get_user_profile(g.username).get("preferences", {})
+        preferred = [lang for lang in LANGUAGES if lang in prefs.get("languages", [])]
+        avoid = data.get("avoid", [])
+        avoid = [url for url in avoid[:20] if isinstance(url, str)] if isinstance(avoid, list) else []
+        tracks, reason = mix(mood, langs or preferred, avoid=avoid)
+        if not tracks and not langs:
+            tracks, reason = mix(mood, [], avoid=avoid)
+        if not tracks:
+            return jsonify(message="No more matches in this language yet. Try another language."), 422
+        mix_id = uuid.uuid4().hex
+        for track in tracks:
+            track["mix_id"] = mix_id
+        manager.log_mood_history(g.username, mood, "text")
+        return jsonify(tracks=tracks, explanation=reason, detected_mood=mood,
+                       context={"mood": mood, "languages": langs})
+    return api, mix

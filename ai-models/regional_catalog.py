@@ -1,0 +1,338 @@
+"""Grow the public song index from regional YouTube music playlists."""
+from concurrent.futures import ThreadPoolExecutor
+import logging
+import os
+import re
+import threading
+from datetime import datetime, timedelta, timezone
+
+import requests
+from pymongo import ReturnDocument, UpdateOne
+
+from playback_catalog import PlaybackCatalog, clean
+from youtube_import import youtube_page
+
+LANGUAGES = ("Kannada", "Tamil", "Telugu", "Malayalam", "Hindi", "Punjabi", "Bengali",
+             "Marathi", "Gujarati", "Odia", "Assamese", "Bhojpuri", "Urdu", "Haryanvi",
+             "Rajasthani", "Konkani", "Tulu", "Maithili", "Kashmiri", "Manipuri",
+             "Bodo", "Dogri", "Nepali", "Santali", "Sindhi", "Sanskrit", "English",
+             "Korean", "Japanese", "Spanish", "French", "German", "Italian")
+MOODS = {
+    "sad": r"sad|heartbreak|breakup|emotional|pain",
+    "sleepy": r"sleep|lullaby|sleepy",
+    "focused": r"study|focus|instrumental|lofi|lo fi",
+    "calm": r"calm|relaxing|soothing|soft|chill|melodies|melody",
+    "romantic": r"love|romantic|romance",
+    "nostalgic": r"retro|classic|old|evergreen|90s|80s",
+    "happy": r"happy|feel good|joy|upbeat",
+    "energetic": r"workout|energy|energetic|mass|motivation",
+    "party": r"party|dance|dj|remix",
+}
+LOG = logging.getLogger(__name__)
+
+
+def tags_for(title):
+    text = clean(title)
+    return [mood for mood, pattern in MOODS.items() if re.search(r"\b(" + pattern + r")\b", text)]
+
+
+def index_playlist(collection, catalog, language, playlist, pages=5, checkpoint=None):
+    snippet = playlist["snippet"]
+    playlist_tags = tags_for(snippet["title"])
+    playlist_id = playlist["id"]["playlistId"]
+    saved = checkpoint.find_one({"_id": playlist_id}) if checkpoint is not None else None
+    if saved and saved.get("finished"):
+        return 0
+    token = saved.get("next") if saved else None
+    added = 0
+    for _ in range(pages):
+        page = youtube_page("playlistItems", catalog, part="contentDetails",
+                            playlistId=playlist["id"]["playlistId"], pageToken=token)
+        ids = [item["contentDetails"]["videoId"] for item in page.get("items", [])
+               if item.get("contentDetails", {}).get("videoId")]
+        if not ids:
+            break
+        videos = youtube_page("videos", catalog, part="snippet,status,contentDetails", id=",".join(ids))
+        writes = []
+        for video in videos.get("items", []):
+            info = video.get("snippet", {})
+            status = video.get("status", {})
+            details = video.get("contentDetails", {})
+            if not info.get("title") or not info.get("channelTitle") or not details.get("duration"):
+                continue
+            region = details.get("regionRestriction", {})
+            if (not status.get("embeddable") or status.get("privacyStatus") != "public"
+                    or info.get("categoryId") != "10" or "IN" in region.get("blocked", [])
+                    or "IN" not in region.get("allowed", ["IN"])):
+                continue
+            duration = re.fullmatch(r"PT(?:(\d+)M)?(?:(\d+)S)?", details["duration"])
+            if not duration or not 75 <= int(duration[1] or 0)*60 + int(duration[2] or 0) <= 720:
+                continue
+            title = info["title"]
+            artist = info["channelTitle"].removesuffix(" - Topic")
+            video_id = video["id"]
+            images = info.get("thumbnails", {})
+            track = {
+                "track_name": title, "artist_name": artist, "video_id": video_id,
+                "file_url": "https://www.youtube.com/watch?v=" + video_id,
+                "cover_url": (images.get("medium") or images.get("default") or {}).get("url", ""),
+                "matched": True, "search_text": clean(title + " " + artist),
+                "indexed_at": datetime.now(timezone.utc),
+                "published": info.get("publishedAt", ""),
+                "channel_id": info.get("channelId", ""),
+                "seconds": int(duration[1] or 0) * 60 + int(duration[2] or 0),
+            }
+            tags = tags_for(title) or playlist_tags
+            writes.append(UpdateOne({"key": "yt:" + video_id}, {
+                "$set": track,
+                "$addToSet": {"languages": language, "mood_tags": {"$each": tags}},
+            }, upsert=True))
+        if writes:
+            added += collection.bulk_write(writes, ordered=False).upserted_count
+        token = page.get("nextPageToken")
+        if checkpoint is not None:
+            checkpoint.update_one({"_id": playlist_id}, {"$set": {
+                "next": token, "finished": not token, "updated": datetime.now(timezone.utc),
+            }}, upsert=True)
+        if not token:
+            break
+    return added
+
+
+def expand_publishers(catalog):
+    """Page through uploads on music channels with an explicit language in their names."""
+    collection = catalog.discovery
+    checkpoints = catalog.db["publisher_progress"]
+    channels = {}
+    rows = collection.aggregate([
+        {"$match": {"channel_id": {"$exists": True}}},
+        {"$group": {"_id": "$channel_id", "name": {"$first": "$artist_name"}}},
+    ])
+    for row in rows:
+        names = clean(row["name"]).split()
+        matches = [language for language in LANGUAGES if language.lower() in names]
+        if row["_id"] and len(matches) == 1:
+            channels[row["_id"]] = matches[0]
+    jobs = []
+    for i in range(0, len(channels), 50):
+        ids = list(channels)[i:i+50]
+        result = youtube_page("channels", catalog, part="contentDetails", id=",".join(ids))
+        for item in result["items"]:
+            uploads = item["contentDetails"]["relatedPlaylists"]["uploads"]
+            jobs.append((channels[item["id"]], uploads))
+
+    def ingest(job):
+        language, uploads = job
+        playlist = {"id": {"playlistId": uploads}, "snippet": {"title": ""}}
+        try:
+            return index_playlist(collection, catalog, language, playlist, pages=3, checkpoint=checkpoints)
+        except requests.HTTPError as exc:
+            if exc.response.status_code in (400, 404):
+                if exc.response.status_code == 400:
+                    checkpoints.update_one({"_id": uploads}, {"$unset": {"next": ""}})
+                return 0
+            raise
+
+    print("Regional publishers", len(jobs), flush=True)
+    with ThreadPoolExecutor(max_workers=10) as executor:
+        for cycle in range(16):
+            total = collection.count_documents({"matched": True})
+            if total >= 50000 or not jobs:
+                break
+            count = min(len(jobs), max(1, (50000 - total + 149) // 150))
+            additions = sum(executor.map(ingest, jobs[:count]))
+            print("Publisher round", cycle+1, "added", additions, "catalog", total+additions, flush=True)
+            jobs = jobs[count:] + jobs[:count]
+            finished = set(checkpoints.distinct("_id", {"finished": True}))
+            jobs = [job for job in jobs if job[1] not in finished]
+
+
+def expand_channels(catalog):
+    """Find mood playlists from music channels already represented in the index."""
+    collection = catalog.discovery
+    if not catalog.api_key_fn() or collection is None:
+        return
+    progress = catalog.db["channel_imports"]
+    recent = datetime.now(timezone.utc) - timedelta(days=14)
+    completed = set(progress.distinct("_id", {"checked": {"$gt": recent}}))
+    channels = set(collection.distinct("channel_id")) - {""}
+    missing = collection.find({"languages": {"$exists": True}, "channel_id": {"$exists": False}}, {"video_id": 1})
+    ids = [row["video_id"] for row in missing]
+    stop = threading.Event()
+
+    def fetch_channels(batch):
+        details = youtube_page("videos", catalog, part="snippet", id=",".join(batch))
+        updates = []
+        for item in details.get("items", []):
+            info = item["snippet"]
+            updates.append(UpdateOne({"key": "yt:" + item["id"]}, {"$set": {
+                "channel_id": info["channelId"], "published": info["publishedAt"],
+            }}))
+        if updates:
+            collection.bulk_write(updates, ordered=False)
+
+    def playlists(channel):
+        found = []
+        token = None
+        for _ in range(3):
+            if stop.is_set():
+                break
+            try:
+                page = youtube_page("playlists", catalog, part="snippet,contentDetails",
+                                    channelId=channel, pageToken=token)
+            except requests.HTTPError as error:
+                if error.response.status_code == 403:
+                    stop.set()
+                break
+            except requests.RequestException:
+                break
+            for item in page.get("items", []):
+                title = clean(item["snippet"]["title"])
+                languages = [lang for lang in LANGUAGES if lang.lower() in title.split()]
+                count = item["contentDetails"]["itemCount"]
+                if len(languages) == 1 and count >= 5 and item["id"] not in completed:
+                    found.append((languages[0], count, item["id"], item["snippet"]["title"]))
+            token = page.get("nextPageToken")
+            if not token:
+                break
+        return found
+
+    def import_one(job):
+        language, _, identifier, title = job
+        if stop.is_set():
+            return 0
+        playlist = {"id": {"playlistId": identifier}, "snippet": {"title": title}}
+        try:
+            count = index_playlist(collection, catalog, language, playlist, pages=4)
+            progress.update_one({"_id": identifier}, {"$set": {
+                "checked": datetime.now(timezone.utc), "language": language,
+            }}, upsert=True)
+            return count
+        except requests.HTTPError as error:
+            if error.response.status_code == 403:
+                stop.set()
+        except requests.RequestException:
+            LOG.warning("Playlist temporarily unavailable")
+        return 0
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        list(executor.map(fetch_channels, [ids[i:i+50] for i in range(0, len(ids), 50)]))
+        channels.update(collection.distinct("channel_id"))
+        channels.discard("")
+        print("Channels", len(channels), flush=True)
+        groups = {}
+        for batch in executor.map(playlists, sorted(channels)[:350]):
+            for job in batch:
+                groups.setdefault(job[0], []).append(job)
+        for group in groups.values():
+            group.sort(key=lambda job: -job[1])
+        jobs = [group[index] for index in range(max(map(len, groups.values()), default=0))
+                for group in groups.values() if index < len(group)]
+        print("Eligible playlists", len(jobs), sorted(groups), flush=True)
+        total = collection.count_documents({"matched": True})
+        for offset in range(0, min(750, len(jobs)), 16):
+            if total >= 50000 or stop.is_set():
+                break
+            total += sum(executor.map(import_one, jobs[offset:offset+16]))
+            print("Playlists processed", offset + 16, "catalog", total, flush=True)
+        if stop.is_set():
+            print("Provider rejected further list requests", flush=True)
+
+
+def underserved(collection):
+    counts = {row["_id"]: row["count"] for row in collection.aggregate([
+        {"$unwind": "$languages"},
+        {"$group": {"_id": "$languages", "count": {"$sum": 1}}},
+    ])}
+    regional = LANGUAGES[:LANGUAGES.index("English")]
+    return sorted((lang for lang in regional if counts.get(lang, 0) < 500),
+                  key=lambda lang: counts.get(lang, 0))
+
+
+def expand(catalog, limit=8):
+    if not catalog.api_key_fn() or catalog.discovery is None:
+        return
+    state = catalog.db["regional_progress"]
+    priority = None
+    for _ in range(limit):
+        now = datetime.now(timezone.utc)
+        state.update_one({"_id": "rotation"}, {"$setOnInsert": {"position": 0, "next": now}}, upsert=True)
+        job = state.find_one_and_update({"_id": "rotation", "next": {"$lte": now}},
+                                        {"$set": {"next": now + timedelta(minutes=15)}},
+                                        return_document=ReturnDocument.AFTER)
+        if not job:
+            break
+        position = job["position"]
+        language = LANGUAGES[position % len(LANGUAGES)]
+        style = ("hits", *MOODS)[(position // len(LANGUAGES)) % (len(MOODS)+1)]
+        playlists = job.get("playlists")
+        # Alternate regular searches with extra turns for thin regional catalogs.
+        # Keep the chosen language alongside pending playlists across restarts.
+        extra = job.get("extra", False)
+        language = job.get("pending_language", language)
+        if playlists is None:
+            extra = False
+            if position % 2 and job.get("last_extra") != position:
+                if priority is None:
+                    priority = underserved(catalog.discovery)
+                if priority:
+                    extra = True
+                    turn = job.get("extra_turn", 0)
+                    language = priority[turn % len(priority)]
+                    style = ("film", "folk", "love", "popular")[(turn // len(priority)) % 4]
+            results = youtube_page("search", catalog, part="snippet", type="playlist", regionCode="IN",
+                                   q=f"{language} {style} songs", safeSearch="moderate")
+            playlists = [{"id": item["id"], "snippet": {"title": item["snippet"]["title"]}}
+                         for item in results.get("items", [])
+                         if language.lower() in clean(item["snippet"]["title"]).split()][:6]
+            state.update_one({"_id": "rotation"}, {"$set": {
+                "playlists": playlists, "pending_language": language, "extra": extra}})
+        added = 0
+        for playlist in playlists:
+            try:
+                added += index_playlist(catalog.discovery, catalog, language, playlist)
+            except requests.HTTPError as error:
+                if error.response.status_code != 404:
+                    raise
+            if added >= 600:
+                break
+        print(language, style, "new videos", added, flush=True)
+        state.update_one({"_id": "rotation", "position": position}, {
+            "$inc": {"extra_turn": 1} if extra else {"position": 1},
+            "$set": {"next": now, "last_extra": position if extra else -1},
+            "$unset": {"playlists": "", "pending_language": "", "extra": ""},
+        })
+
+
+def start_expansion(catalog):
+    def run():
+        while True:
+            try:
+                expand(catalog, limit=8)
+            except Exception as exc:
+                LOG.warning("Regional catalog refresh stopped: %s", type(exc).__name__)
+            threading.Event().wait(3600)
+    threading.Thread(target=run, daemon=True, name="regional-catalog").start()
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--channels", action="store_true")
+    parser.add_argument("--publishers", action="store_true")
+    args = parser.parse_args()
+    from database import MongoManager
+    manager = MongoManager()
+    catalog = PlaybackCatalog(manager.db, lambda: os.getenv("YOUTUBE_API_KEY"))
+    try:
+        if args.publishers:
+            expand_publishers(catalog)
+        elif args.channels:
+            expand_channels(catalog)
+        else:
+            expand(catalog)
+    except Exception as exc:
+        print("Import failed:", type(exc).__name__, str(exc) if isinstance(exc, KeyError) else "",
+              getattr(getattr(exc, "response", None), "status_code", ""))
+        raise SystemExit(1)
+    print("Regional videos", manager.db.discovery.count_documents({"languages": {"$exists": True}}))

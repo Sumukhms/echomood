@@ -1,0 +1,70 @@
+import unittest
+from unittest.mock import Mock
+
+import mongomock
+from flask import Flask, g, request
+
+from listening import listening_pages
+from regional_catalog import expand
+from unittest.mock import patch
+
+
+class ListeningTests(unittest.TestCase):
+    def setUp(self):
+        manager = Mock()
+        manager.client = mongomock.MongoClient()
+        manager.db = manager.client.test
+        manager.get_user_profile.return_value = {"preferences": {"languages": ["Tamil"]}}
+        manager.get_user_favorites.return_value = []
+        manager.get_user_skips.return_value = ["Tamil 0"]
+        catalog = Mock(discovery=manager.db.discovery)
+        for lang in ("Hindi", "Tamil"):
+            for i in range(20):
+                name = f"{lang} {i}"
+                catalog.discovery.insert_one(dict(key="yt:" + name, video_id=name, file_url=name,
+                    artist_name=str(i), track_name=name, cover_url="", matched=True,
+                    languages=[lang], mood_tags=["calm"]))
+        app = Flask(__name__)
+        app.testing = True
+        analyzer = Mock()
+        analyzer.analyze_text.return_value = "calm"
+        app.register_blueprint(listening_pages(manager, catalog, analyzer)[0])
+
+        @app.before_request
+        def identity():
+            g.username = request.headers.get("User", "alice")
+
+        self.client = app.test_client()
+
+    @patch("regional_catalog.youtube_page", return_value={"items": []})
+    def test_extra_search_keeps_regular_rotation(self, page):
+        db = mongomock.MongoClient().test
+        db.discovery.insert_many([{"languages": ["Kannada"]} for _ in range(500)])
+        expand(Mock(db=db, discovery=db.discovery), limit=3)
+        queries = [call.kwargs["q"] for call in page.call_args_list]
+        self.assertEqual(queries, ["Kannada hits songs", "Tamil film songs", "Tamil hits songs"])
+
+    def test_private_history_and_feedback(self):
+        api = "/api/listening/"
+        track = self.client.post(api+"dj", json={"text": "calm Tamil"}).json["tracks"][0]
+        rating = {"mix_id": track["mix_id"], "rating": "better"}
+        for _ in range(2):
+            self.client.post(api+"play", json={"event": "test-event", "track": track})
+        other = {"User": "bob"}
+        self.assertEqual(self.client.post(api+"outcome", json=rating, headers=other).status_code, 409)
+        self.assertEqual(self.client.post(api+"outcome", json=rating).status_code, 200)
+        self.assertEqual(self.client.get(api+"history", headers=other).json["tracks"], [])
+        self.client.delete(api+"history", headers=other)
+        self.assertEqual(len(self.client.get(api+"history").json["tracks"]), 1)
+        self.client.delete(api+"history")
+        self.assertEqual(self.client.get(api+"history").json["tracks"], [])
+
+    def test_preferences_and_followup(self):
+        daily = self.client.get("/api/listening/daily").json["tracks"]
+        self.assertEqual(len(daily), 18)
+        self.assertTrue(all(t["track_name"].startswith("Tamil ") and t["track_name"] != "Tamil 0" for t in daily))
+        first = self.client.post("/api/listening/dj", json={"text": "Hindi for studying"}).json
+        second = self.client.post("/api/listening/dj", json={"text": "make this happier",
+            "context": first["context"], "avoid": [t["file_url"] for t in first["tracks"]]}).json
+        self.assertEqual(second["context"], {"languages": ["Hindi"], "mood": "happy"})
+        self.assertEqual(len({t["video_id"] for t in first["tracks"] + second["tracks"]}), 20)

@@ -1,11 +1,13 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import axios from 'axios';
 import VaultUpload from './VaultUpload';
 import VaultGallery from './VaultGallery';
+import { PlaylistImport, SongCatalog } from './MusicDiscovery';
 import { toast, shareOrCopy } from "../toast";
 
 const TABS = [
   { id: 'playlists', label: 'Playlists' },
+  { id: 'catalog', label: 'Song catalog' },
   { id: 'liked', label: 'Liked Songs' },
   { id: 'uploads', label: 'Uploads' },
 ];
@@ -27,30 +29,26 @@ export default function Library({ currentUser, onPlayTrack }) {
   const dragItem = useRef(null);
   const dragOverItem = useRef(null);
 
-  const fetchLibraryData = async () => {
+  const fetchLibraryData = useCallback(() => {
     if (!currentUser?.username) return;
-    setIsLoading(true);
-    try {
-      const [favRes, plRes] = await Promise.all([
-        axios.get(`http://localhost:5000/api/favorites/all?username=${currentUser.username}&_t=${Date.now()}`),
-        axios.get(`http://localhost:5000/api/playlists/all?username=${currentUser.username}&_t=${Date.now()}`)
-      ]);
+    return Promise.all([
+      axios.get("http://localhost:5000/api/favorites/all"),
+      axios.get("http://localhost:5000/api/playlists/all")
+    ]).then(([favRes, plRes]) => {
       if (favRes.data?.success) setFavorites(favRes.data.favorites);
       setPlaylists(plRes.data || []);
       setLoadFailed(false);
-    } catch (error) {
+    }).catch(error => {
       console.error("Failed to fetch library", error);
       setLoadFailed(true);
-    } finally {
-      setIsLoading(false);
-    }
-  };
+    }).finally(() => setIsLoading(false));
+  }, [currentUser]);
 
   useEffect(() => {
     fetchLibraryData();
     window.addEventListener('libraryUpdate', fetchLibraryData);
     return () => window.removeEventListener('libraryUpdate', fetchLibraryData);
-  }, [currentUser]);
+  }, [fetchLibraryData]);
 
   useEffect(() => {
     const open = (e) => {
@@ -424,7 +422,7 @@ export default function Library({ currentUser, onPlayTrack }) {
         </form>
       </div>
 
-      <div className="flex gap-2 mb-8">
+      <div className="flex flex-wrap gap-2 mb-8">
         {TABS.map(({ id, label }) => (
           <button
             key={id}
@@ -440,7 +438,9 @@ export default function Library({ currentUser, onPlayTrack }) {
         ))}
       </div>
 
-      {tab === 'uploads' ? (
+      {tab === 'catalog' ? (
+        <SongCatalog renderTrack={renderTrackCard} onPlayTrack={onPlayTrack} />
+      ) : tab === 'uploads' ? (
         <div className="space-y-8">
           <div className="flex justify-center">
             <VaultUpload username={currentUser?.username} />
@@ -490,7 +490,8 @@ export default function Library({ currentUser, onPlayTrack }) {
 
           {tab === 'playlists' && (
           <section>
-                        {playlists.length === 0 ? (
+            <PlaylistImport />
+            {playlists.length === 0 ? (
               <div className="p-8 border border-white/10 border-dashed rounded-2xl text-center">
                 <p className="text-zinc-500">You don't have any custom playlists yet. Create one above!</p>
               </div>

@@ -234,6 +234,10 @@ export default function App() {
   const playTrack = (trackList, startIndex, options = {}) => {
     if (!Array.isArray(trackList) || trackList.length === 0) return;
     const safeIndex = Math.max(0, Math.min(startIndex, trackList.length - 1));
+    if (options.journey) {
+      setIsShuffle(false);
+      setRepeatMode(0);
+    }
     setQueue(trackList.map(normaliseTrack));
     setCurrentTrackIndex(safeIndex);
     setIsEndlessSession(!!options.isEndless);
@@ -270,6 +274,7 @@ export default function App() {
         const res = await axios.post("http://localhost:5000/api/radio/next", {
           username: currentUser?.username,
           seed_mood: currentMood,
+          previous: queue.slice(-30).map(t => t.file_url),
           seed_source: currentTrack?.source || ""
         });
         if (res.data?.success && res.data.tracks.length > 0) {

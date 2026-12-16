@@ -2,10 +2,7 @@ import { useState } from 'react';
 import axios from 'axios';
 import { toast } from "../toast";
 
-const LANGUAGES = [
-  'Hindi', 'English', 'Kannada', 'Tamil', 'Telugu', 'Malayalam', 'Punjabi', 
-  'Spanish', 'French', 'Japanese', 'Korean', 'German', 'Italian'
-];
+import { LANGUAGES } from "./languages";
 
 export default function Onboarding({ onComplete, username }) {
   const [selectedLanguages, setSelectedLanguages] = useState([]);

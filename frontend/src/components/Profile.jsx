@@ -1,11 +1,7 @@
 import { useState, useEffect } from 'react';
 import axios from 'axios';
 
-const LANGUAGES = [
-  'Hindi', 'English', 'Kannada', 'Tamil', 'Telugu', 'Malayalam', 'Punjabi', 
-  'Spanish', 'French', 'Japanese', 'Korean', 'German', 'Italian',
-  'Arabic', 'Portuguese', 'Bengali', 'Marathi', 'Gujarati', 'Urdu'
-];
+import { LANGUAGES } from "./languages";
 
 function RecoveryCodeSettings() {
   const [password, setPassword] = useState("");

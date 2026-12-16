@@ -20,6 +20,7 @@ function dataUrlToBlob(dataUrl) {
  */
 export default function MoodBar({ userProfile, username, onResult }) {
   const [text, setText] = useState("");
+  const [conversation, setConversation] = useState(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [isRecording, setIsRecording] = useState(false);
@@ -62,10 +63,14 @@ export default function MoodBar({ userProfile, username, onResult }) {
     setBusy(true);
     setStatus("Reading your mood…");
     try {
-      const res = await axios.post("http://localhost:5000/api/analyze/text", { text: clean, languages, username });
+      const res = await axios.post("http://localhost:5000/api/listening/dj", {
+        text: clean, context: conversation?.context, avoid: conversation?.urls,
+      });
+      setConversation({ request: clean, context: res.data.context, urls: res.data.tracks.map(t => t.file_url) });
       finish(res.data, "text");
     } catch (err) {
-      fail(err);
+      if (err.response?.data?.message) setStatus(err.response.data.message);
+      else fail(err);
     } finally {
       setBusy(false);
     }
@@ -191,7 +196,8 @@ export default function MoodBar({ userProfile, username, onResult }) {
           value={text}
           onChange={(e) => setText(e.target.value)}
           disabled={busy || isRecording}
-          placeholder="How are you feeling? e.g. tired but need to focus"
+          aria-label="Ask your DJ"
+          placeholder={conversation ? "Try “make it happier” or “switch to Tamil”" : "Play Kannada songs for a late-night drive"}
           className="flex-1 min-w-0 bg-transparent py-2 text-sm sm:text-base text-white placeholder:text-zinc-500 focus:outline-none"
         />
         {text.trim() ? (
@@ -222,6 +228,12 @@ export default function MoodBar({ userProfile, username, onResult }) {
         )}
       </form>
 
+      {conversation && (
+        <div className="mt-3 flex flex-wrap gap-2 items-center text-xs text-zinc-300">
+          <span className="truncate max-w-full">“{conversation.request}” · {[...conversation.context.languages, conversation.context.mood].join(" · ")}</span>
+          <button className="text-gold-400" onClick={() => { setConversation(null); setStatus(""); }}>Start over</button>
+        </div>
+      )}
       {cameraOn && (
         <div className="relative mt-3 w-full max-w-sm mx-auto overflow-hidden rounded-2xl border border-gold-500/30 bg-black animate-fade-in">
           <Webcam

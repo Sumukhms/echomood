@@ -25,6 +25,9 @@ const videoLookups = new Map();
 const lookupKey = (t) => `${t?.track_name || ""}|${t?.artist_name || ""}`.toLowerCase();
 
 function resolveVideo(track) {
+  if (/^[A-Za-z0-9_-]{11}$/.test(track.video_id || "")) {
+    return Promise.resolve({ videoId: track.video_id });
+  }
   const key = lookupKey(track);
   if (!videoLookups.has(key)) {
     videoLookups.set(key, axios
@@ -135,6 +138,20 @@ export default function GlobalPlayer({
 
   const trackUrl = currentTrack?.file_url || currentTrack?.preview_url || "";
   const isExternal = isYouTube(resolvedUrl);
+  const recorded = useRef(false);
+  useEffect(() => {
+    recorded.current = false;
+  }, [trackUrl, currentTrackIndex]);
+
+  useEffect(() => {
+    if (!isPlaying || !currentTrack || !trackUrl || currentTime < 5 || recorded.current) return;
+    recorded.current = true;
+    axios.post("http://localhost:5000/api/listening/play", {
+      track: { ...currentTrack, file_url: trackUrl },
+      event: crypto.randomUUID(),
+    }).then(() => window.dispatchEvent(new Event("trackPlayed")))
+      .catch(() => console.warn("Could not save listening history"));
+  }, [currentTrack, currentTime, isPlaying, trackUrl]);
 
   const ytPlayerRef = useRef(null);
   // Set once the current track has been advanced early (gapless), reset on track change
@@ -885,7 +902,11 @@ export default function GlobalPlayer({
 
 
   return (
-    <div ref={playerRootRef} className={`fixed z-50 transition-all duration-500 ease-in-out ${isFullScreen ? 'inset-0 bg-black/95 ' : 'bottom-16 md:bottom-0 left-0 right-0 border-t border-white/10 bg-black/85 '}`}>
+    <div ref={playerRootRef} className={`studio-player fixed z-50 transition-all duration-500 ease-in-out ${isFullScreen ? 'inset-0 bg-black/95 ' : 'bottom-16 md:bottom-0 left-0 right-0 border-t border-white/10 bg-black/85 '}`}>
+      {!isFullScreen && currentTrack && (
+        <div aria-hidden className="studio-progress"><div style={{ width: duration ? Math.min(100, currentTime / duration * 100) + "%" : "0%" }} /></div>
+      )}
+      {isFullScreen && <div className="studio-now">Now playing · {currentTrackIndex + 1} of {queue.length}</div>}
       {/* Background Canvas Visualizer */}
       <canvas 
         ref={canvasRef} 
@@ -1281,11 +1302,11 @@ export default function GlobalPlayer({
                 <img 
                   src={currentTrack?.cover_url || '/logo.png'} 
                   alt="cover" 
-                  className="w-12 h-12 rounded-md object-cover cursor-pointer hover:opacity-80 transition-opacity shrink-0"
+                  className="w-14 h-14 rounded-xl shadow-lg object-cover cursor-pointer hover:opacity-80 transition-opacity shrink-0"
                   onClick={() => setIsFullScreen(true)}
                 />
                 <div className="min-w-0 flex-1">
-                  <p className="text-[11px] text-zinc-500 mb-0.5">Now Playing</p>
+                  <p className="text-[11px] text-zinc-500 mb-0.5">{currentTrack?.mood || "Now playing"} · {currentTrackIndex + 1}/{queue.length}</p>
                   {currentTrack ? (
                     <>
                       <p className="text-sm text-white truncate font-medium">{currentTrack.track_name}</p>

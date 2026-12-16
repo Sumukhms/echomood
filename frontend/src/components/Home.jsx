@@ -1,3 +1,6 @@
+import { useDailyMix } from "./useMusic";
+import ListeningRoom, { DailyArtwork } from "./ListeningRoom";
+import MoodJourney from "./MoodJourney";
 import { useEffect, useState, useMemo, useCallback } from "react";
 import axios from "axios";
 import MoodBar from "./MoodBar";
@@ -48,6 +51,8 @@ const TUNE_OPTIONS = [
 
 export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDetected, onStartMoodRadio, radioLoadingMood, currentTrack, nowMood, onTuneMix, tuneTargets, tuneLoading }) {
   const username = currentUser?.username;
+  const mix = useDailyMix(username);
+  const [artistRequest, setArtistRequest] = useState(null);
   const [libraryData, setLibraryData] = useState({});
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
@@ -123,6 +128,17 @@ export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDete
       fetchVibeHistory();
       window.dispatchEvent(new Event("moodLogged")); // refresh the Mood Journal
     }, 1000);
+  };
+
+  const rateMix = async (rating) => {
+    const mix_id = aiMix.tracks[0].mix_id;
+    try {
+      await axios.post("http://localhost:5000/api/listening/outcome", { mix_id, rating });
+      setAiMix(current => current?.tracks[0]?.mix_id === mix_id ? { ...current, rating } : current);
+      window.dispatchEvent(new Event("mixRated"));
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Could not save your rating.");
+    }
   };
 
   const handleSave = async (playlist) => {
@@ -288,14 +304,15 @@ export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDete
   return (
     <div className="w-full max-w-6xl mx-auto pb-10 animate-fade-in space-y-10">
       {/* Greeting + AI DJ */}
-      <section>
+      <section className="studio-hero">
+        <div className="studio-copy">
         <h1 className="page-title sm:text-4xl mb-1">
           {greeting}{username ? `, ${username}` : ""}
         </h1>
-        <p className="text-sm text-zinc-400 mb-5">Tell the DJ how you feel, or tap a vibe. Music starts right away.</p>
+        <p className="text-sm text-zinc-400 mb-5">What would you like to hear? Give your DJ a mood, a language or a plan.</p>
         <MoodBar userProfile={userProfile} username={username} onResult={handleMoodResult} />
 
-        <div className="flex gap-2 overflow-x-auto hide-scrollbar mt-4 pb-1">
+        <div className="flex flex-wrap gap-2 mt-4 pb-1">
           {MOODS.map(({ id, label, emoji }) => (
             <button
               key={id}
@@ -330,6 +347,8 @@ export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDete
             {tuneLoading && <span className="w-3.5 h-3.5 border-2 border-gold-500 border-t-transparent rounded-full animate-spin" />}
           </div>
         )}
+        </div>
+        <DailyArtwork mix={mix} onPlayTrack={onPlayTrack} />
       </section>
 
       {/* AI mix result */}
@@ -344,6 +363,15 @@ export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDete
               <p className="text-xs font-semibold text-white/75 mb-1">Playing your {aiMix.mood} mix</p>
               <h2 className="text-2xl font-bold text-white truncate">{aiMix.name}</h2>
               <p className="text-sm text-white/80 mt-1 line-clamp-2">{aiMix.description}</p>
+              {aiMix.tracks[0]?.mix_id && (
+                <div className="mt-3 flex gap-2 flex-wrap items-center text-sm">
+                  How do you feel?
+                  {["better", "same", "worse"].map(value => (
+                    <button key={value} className={aiMix.rating === value ? "chip chip-active" : "chip"}
+                      aria-pressed={aiMix.rating === value} onClick={() => rateMix(value)}>{value}</button>
+                  ))}
+                </div>
+              )}
             </div>
             <div className="flex gap-2 shrink-0">
               <button onClick={() => setActivePlaylist(aiMix)} className="btn bg-white text-black px-4 py-2 hover:bg-zinc-200">
@@ -364,6 +392,11 @@ export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDete
           </div>
         </section>
       )}
+
+      <ListeningRoom key={artistRequest?.key || "explore"} artistRequest={artistRequest} mix={mix}
+        username={username} currentTrack={currentTrack} onPlayTrack={onPlayTrack} isLiked={isLiked} toggleLike={toggleLike} />
+
+      <MoodJourney onPlayTrack={onPlayTrack} currentTrack={currentTrack} />
 
       {isLoading && (
         <div className="animate-pulse grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
@@ -431,11 +464,11 @@ export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDete
               <h2 className={sectionTitle}>Popular Artists</h2>
               <div className="flex overflow-x-auto gap-2 pb-2 hide-scrollbar snap-x -mx-2.5">
                 {artistList.map((track) => {
-                  const tracks = popularArtists.filter((t) => t.artist_name === track.artist_name);
+
                   return (
                     <div
                       key={track.artist_name}
-                      onClick={() => setActivePlaylist({ name: `This Is ${track.artist_name}`, tracks, description: `The essential ${track.artist_name}` })}
+                      onClick={() => setArtistRequest({name: track.artist_name, key: Date.now()})}
                       className="group flex flex-col items-center gap-2 cursor-pointer w-32 sm:w-36 shrink-0 snap-start p-2.5 rounded-xl hover:bg-white/5 transition-colors"
                     >
                       <div className="w-full aspect-square rounded-full overflow-hidden shadow-lg">

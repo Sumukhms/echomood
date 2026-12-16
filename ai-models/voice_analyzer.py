@@ -78,7 +78,6 @@ class VoiceEmotionAnalyzer:
         text = (text or "").lower().strip()
         if not text:
             return "calm"
-        print(f'[Voice] Text received: "{text}"')
         return self._analyze_transcription(text)
 
     def analyze_file(self, file_path: str) -> str:
@@ -97,7 +96,6 @@ class VoiceEmotionAnalyzer:
             try:
                 print("[Voice] Transcribing...")
                 transcription = self.recognizer.recognize_google(audio_data).lower()
-                print(f'[Voice] Heard: "{transcription}"')
                 return self._analyze_transcription(transcription)
             except sr.UnknownValueError:
                 print("[Voice] Silence or unintelligible audio.")

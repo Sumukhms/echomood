@@ -13,12 +13,14 @@ import re
 import threading
 import time
 from collections import OrderedDict
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import requests
+from pymongo import UpdateOne
+from pymongo.database import Database
 
-# YouTube quota days reset at midnight Pacific; a fixed UTC-8 offset is close enough.
-QUOTA_TZ = timezone(timedelta(hours=-8))
+QUOTA_TZ = ZoneInfo("America/Los_Angeles")
 NOT_FOUND_RETRY = timedelta(days=7)
 
 
@@ -35,11 +37,17 @@ class QuotaExhausted(Exception):
 
 
 class PlaybackCatalog:
-    def __init__(self, db, api_key_fn, daily_limit=95, user_reserve=35,
+    def __init__(self, db, api_key_fn, daily_limit=90, user_reserve=35,
                  prefill_batch=3, prefill_interval=90, max_pending=3000):
         self.db = db
+        self.discovery = db["discovery"] if isinstance(db, Database) else None
+        if self.discovery is not None:
+            self.discovery.create_index("key", unique=True)
+            self.discovery.create_index([("matched", 1), ("key", 1)])
+            self.discovery.create_index([("languages", 1), ("matched", 1), ("key", 1)])
+            self.db["youtube_usage"].create_index("day", unique=True)
         self.api_key_fn = api_key_fn
-        self.daily_limit = daily_limit          # searches per quota day (100 = 10,000 units)
+        self.daily_limit = daily_limit          # searches per quota day
         self.user_reserve = user_reserve        # never spent by background pre-fill
         self.prefill_batch = prefill_batch
         self.prefill_interval = prefill_interval
@@ -60,11 +68,29 @@ class PlaybackCatalog:
         cap = self.daily_limit - (self.user_reserve if background else 0)
         return self.searches_today() < cap
 
-    def _record_search(self):
+    def reserve_search(self, background):
+        cap = self.daily_limit - (self.user_reserve if background else 0)
+        return self._reserve("count", cap)
+
+    def reserve_list(self, background):
+        # These one-unit reads use a separate allowance from search.list.
+        return self._reserve("list_units", 5500 if background else 9000)
+
+    def _reserve(self, field, cap):
         day = self._quota_day()
+        usage = self.db["youtube_usage"]
+        if self.discovery is not None:
+            usage.update_one({"day": day}, {"$setOnInsert": {"count": 0}}, upsert=True)
+            usage.update_one({"day": day, field: {"$exists": False}}, {"$set": {field: 0}})
+            result = usage.update_one({"day": day, field: {"$lt": cap}}, {"$inc": {field: 1}})
+            return bool(result.modified_count)
         with self._lock:
-            count = self.searches_today() + 1
-            self.db["youtube_usage"].replace_one({"day": day}, {"day": day, "count": count}, upsert=True)
+            doc = usage.find_one({"day": day}) or {"day": day}
+            if doc.get(field, 0) >= cap:
+                return False
+            doc[field] = doc.get(field, 0) + 1
+            usage.replace_one({"day": day}, doc, upsert=True)
+            return True
 
     # ── cache ─────────────────────────────────────────────────────────────────
     def _cached(self, keys):
@@ -80,16 +106,67 @@ class PlaybackCatalog:
             upsert=True,
         )
 
+        if video_id and self.discovery is not None:
+            self.discovery.update_one({"key": key}, {"$set": {"video_id": video_id, "matched": True}})
+
+    def remember_home(self, library):
+        """Only provider-supplied home shelves enter the shared browser."""
+        if self.discovery is None:
+            return
+        songs = {}
+        for shelf, tracks in library.items():
+            if shelf == "Popular Artists":
+                continue
+            for track in tracks:
+                if not track.get("track_name") or not track.get("preview_url"):
+                    continue
+                key = song_key(track["track_name"], track.get("artist_name"))
+                songs[key] = {field: track.get(field, "") for field in
+                              ("track_name", "artist_name", "cover_url", "file_url")}
+        if not songs:
+            return
+        matches = self._cached(songs)
+        writes = []
+        for key, song in songs.items():
+            video_id = matches.get(key, {}).get("video_id")
+            if video_id:
+                song.update(video_id=video_id, matched=True)
+            writes.append(UpdateOne({"key": key}, {"$set": song}, upsert=True))
+        self.discovery.bulk_write(writes, ordered=False)
+
+    def browse(self, query, after, size=20, language=""):
+        if self.discovery is None:
+            return [], None, 0
+        criteria = {"matched": True}
+        if language:
+            criteria["languages"] = language
+        for word in clean(query).split()[:6]:
+            criteria.setdefault("$and", []).append({"$or": [
+                {"key": {"$regex": re.escape(word)}}, {"search_text": {"$regex": re.escape(word)}}
+            ]})
+        total = self.discovery.count_documents(criteria)
+        criteria["key"] = {"$gt": after}
+        rows = list(self.discovery.find(criteria).sort("key", 1).limit(size + 1))
+        tracks = []
+        for row in rows[:size]:
+            tracks.append({
+                "track_name": row["track_name"], "artist_name": row["artist_name"],
+                "cover_url": row["cover_url"], "file_url": row["file_url"],
+                "playable": True, "video_id": row["video_id"],
+            })
+        return tracks, rows[size - 1]["key"] if len(rows) > size else None, total
+
     @staticmethod
     def _miss_is_fresh(doc):
         checked = doc.get("checked_at")
         return bool(checked) and datetime.utcnow() - checked < NOT_FOUND_RETRY
 
-    def _search(self, track, artist):
+    def _search(self, track, artist, background=False):
         api_key = self.api_key_fn()
         if not api_key:
             raise QuotaExhausted("not_configured")
-        self._record_search()  # count attempts too: failed calls still cost quota
+        if not self.reserve_search(background):
+            raise QuotaExhausted("quota")
         res = requests.get(
             "https://www.googleapis.com/youtube/v3/search",
             params={
@@ -137,12 +214,12 @@ class PlaybackCatalog:
         cached = self._cached({k for _, k in keyed})
         ready, unknown = [], []
         for t, k in keyed:
-            if "/api/vault/" in (t.get("file_url") or ""):
+            if "/api/vault/" in (t.get("file_url") or "") or (t.get("file_url") or "").startswith("https://www.youtube.com/watch?v="):
                 ready.append(t)  # the user's own upload: plays directly, never searched
                 continue
             doc = cached.get(k)
             if doc and doc.get("video_id"):
-                ready.append({**t, "playable": True})
+                ready.append({**t, "playable": True, "video_id": doc["video_id"]})
             elif doc and self._miss_is_fresh(doc):
                 continue  # no full version: leave it out
             else:
@@ -171,7 +248,7 @@ class PlaybackCatalog:
             if doc and (doc.get("video_id") or self._miss_is_fresh(doc)):
                 continue  # resolved meanwhile
             try:
-                video_id, title = self._search(track, artist)
+                video_id, title = self._search(track, artist, background=True)
             except QuotaExhausted:
                 break
             except Exception as e:

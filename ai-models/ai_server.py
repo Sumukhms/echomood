@@ -1,3 +1,8 @@
+from regional_catalog import LANGUAGES, start_expansion
+from mood_journey import POINTS, build_journey, journey_stages
+import youtube_import
+from listening import listening_pages
+from music_pages import pages
 from datetime import datetime, timezone
 import mimetypes
 from tempfile import TemporaryDirectory
@@ -19,7 +24,7 @@ from flask import Flask, g, request, jsonify, send_from_directory, Response
 from flask_cors import CORS
 from werkzeug.middleware.proxy_fix import ProxyFix
 from account_auth import configure_account_auth
-from playback_catalog import PlaybackCatalog
+from playback_catalog import PlaybackCatalog, QuotaExhausted
 from database import MongoManager
 from music_recommender import RegionalMusicRecommender
 from voice_analyzer import VoiceEmotionAnalyzer
@@ -46,10 +51,15 @@ limiter = configure_account_auth(app, db_manager)
 # Full-song playback: YouTube matches cached in MongoDB within the daily API budget
 catalog = PlaybackCatalog(db_manager.db, lambda: os.getenv("YOUTUBE_API_KEY"))
 if os.getenv("DISABLE_YOUTUBE_PREFILL") != "1":
+    if os.getenv("DISABLE_REGIONAL_CATALOG") != "1" and catalog.discovery is not None:
+        start_expansion(catalog)
     catalog.start_prefill()
 voice_analyzer = VoiceEmotionAnalyzer(device_id=None)
 face_analyzer = FacialEmotionAnalyzer()
 text_analyzer = ImprovedTextAnalyzer()
+app.register_blueprint(pages(db_manager))
+listening_api, personal_mix = listening_pages(db_manager, catalog, voice_analyzer)
+app.register_blueprint(listening_api)
 print("AI Brain fully online.")
 
 
@@ -257,7 +267,6 @@ def analyze_voice():
             os.remove(file_path)
 
     username = g.username
-    skipped_tracks = db_manager.get_user_skips(username)
 
     if detected_mood != "blocked":
         db_manager.log_mood_history(username, detected_mood, "voice")
@@ -265,6 +274,7 @@ def analyze_voice():
     if detected_mood == "blocked":
         return jsonify({"status": "success", "detected_mood": "CONTENT BLOCKED", "tracks": []})
 
+    skipped_tracks = db_manager.get_user_skips(username, detected_mood)
     songs = recommender.get_recommendations(detected_mood, languages=user_languages, limit=6, skipped_tracks=skipped_tracks)
     explanation = generate_ai_explanation(detected_mood)
     return jsonify({"status": "success", "detected_mood": detected_mood, "explanation": explanation, "tracks": catalog.prepare(songs)})
@@ -283,7 +293,6 @@ def analyze_text():
     user_languages = [str(l).strip() for l in user_languages if str(l).strip()] or ["Hindi"]
 
     username = g.username
-    skipped_tracks = db_manager.get_user_skips(username) if username else []
 
     detected_mood = voice_analyzer.analyze_text(text)
     if username and detected_mood != "blocked":
@@ -292,6 +301,7 @@ def analyze_text():
     if detected_mood == "blocked":
         return jsonify({"status": "success", "detected_mood": "CONTENT BLOCKED", "tracks": []})
 
+    skipped_tracks = db_manager.get_user_skips(username, detected_mood)
     songs = recommender.get_recommendations(detected_mood, languages=user_languages, limit=6, skipped_tracks=skipped_tracks)
     explanation = generate_ai_explanation(detected_mood)
     return jsonify({"status": "success", "detected_mood": detected_mood, "explanation": explanation, "tracks": catalog.prepare(songs)})
@@ -311,7 +321,6 @@ def analyze_face():
         return jsonify({"error": "Invalid image data — could not decode frame"}), 400
 
     username = g.username
-    skipped_tracks = db_manager.get_user_skips(username) if username else []
 
     result = face_analyzer.analyze_frame(frame)
     if not result.get("success"):
@@ -322,6 +331,7 @@ def analyze_face():
 
     db_manager.log_mood_history(username, detected_mood, "face")
 
+    skipped_tracks = db_manager.get_user_skips(username, detected_mood)
     songs = recommender.get_recommendations(detected_mood, languages=user_languages, limit=6, skipped_tracks=skipped_tracks)
     explanation = generate_ai_explanation(detected_mood)
     return jsonify({"status": "success", "detected_mood": detected_mood, "explanation": explanation, "tracks": catalog.prepare(songs)})
@@ -809,6 +819,10 @@ def get_library_home():
         if title in temp_results and temp_results[title]:
             library[title] = temp_results[title]
         
+    try:
+        catalog.remember_home(library)
+    except PyMongoError:
+        app.logger.warning("Could not index home songs for discovery")
     # Cache result
     HOME_CACHE[cache_key] = {
         "library": library,
@@ -818,6 +832,36 @@ def get_library_home():
     return jsonify({"success": True, "library": {name: catalog.prepare(tracks) for name, tracks in library.items()}})
 
 
+@app.get("/api/library/discover")
+def browse_catalog():
+    language = request.args.get("language", "")
+    tracks, cursor, total = catalog.browse(request.args.get("q", "")[:120], request.args.get("after", ""),
+                                           language=language)
+    return jsonify(tracks=tracks, next_cursor=cursor, total=total)
+
+
+@app.post("/api/mood/journey")
+def mood_journey():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify(message="Choose two moods."), 400
+    start, end = str(payload.get("start")), str(payload.get("end"))
+    language = str(payload.get("language", ""))
+    if start not in POINTS or end not in POINTS or start == end:
+        return jsonify(message="Choose two different moods."), 400
+    if language and language not in LANGUAGES:
+        return jsonify(message="Choose a catalog language."), 400
+    if catalog.discovery is None:
+        return jsonify(message="Mood Journey needs a connected song catalog."), 503
+    stages = journey_stages(start, end)
+    skipped = {stage: {str(name).casefold() for name in db_manager.get_user_skips(g.username, stage)}
+               for stage in stages}
+    tracks = build_journey(catalog.discovery, start, end, [language] if language else [], skipped)
+    if not tracks:
+        return jsonify(message="Too few tagged songs for this journey. Try another language or all languages."), 422
+    return jsonify(tracks=tracks, stages=stages)
+
+
 @app.route("/api/library/search", methods=["GET"])
 def search_library():
     query = (request.args.get("q") or "").strip()
@@ -825,8 +869,14 @@ def search_library():
         return jsonify({"success": True, "results": []})
     indian_langs = ['hindi', 'kannada', 'tamil', 'telugu', 'malayalam', 'punjabi', 'bengali', 'marathi', 'gujarati', 'urdu', 'bollywood', 'desi']
     country_code = "IN" if any(lang in query.lower() for lang in indian_langs) else "US"
-    results = fetch_itunes_category(query, limit=50, country=country_code)
-    return jsonify({"success": True, "results": catalog.prepare(results), "query": query})
+    language = next((lang for lang in LANGUAGES if lang.casefold() == query.casefold()), "")
+    local, _, _ = catalog.browse("" if language else query[:120], "", size=50, language=language)
+    results = list(local)
+    if len(local) < 10:
+        seen = {track["file_url"] for track in local}
+        remote = fetch_itunes_category(query, limit=50, country=country_code)
+        results.extend(track for track in catalog.prepare(remote) if track["file_url"] not in seen)
+    return jsonify({"success": True, "results": results[:50], "query": query})
 
 
 # ── full-song playback via YouTube ──────────────────────────────────────────
@@ -939,6 +989,32 @@ def add_to_playlist():
         return jsonify(success=False, message="Playlist not found"), 404
     return jsonify({"success": True, "message": "Added to playlist"})
 
+@app.post("/api/playlists/import_youtube")
+@limiter.limit("10 per hour", key_func=lambda: g.username)
+def import_youtube_playlist():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not all(isinstance(data.get(k, ""), str) for k in ("url", "name", "mood")):
+        return jsonify(message="Enter a playlist link and name."), 400
+    identifier = youtube_import.playlist_id(data.get("url", ""))
+    name = data.get("name", "").strip()
+    mood = data.get("mood", "").strip().lower()
+    if not identifier or not 1 <= len(name) <= 100 or len(mood) > 32:
+        return jsonify(message="Enter a YouTube playlist link and a name."), 400
+    key = os.getenv("YOUTUBE_API_KEY")
+    if not key:
+        return jsonify(message="YouTube imports need a server API key."), 503
+    try:
+        tracks = youtube_import.import_tracks(identifier, catalog, mood)
+    except QuotaExhausted:
+        return jsonify(message="Daily playlist import limit reached. Try again tomorrow."), 429
+    except (requests.RequestException, ValueError):
+        return jsonify(message="Could not read that playlist. Check access or try again later."), 502
+    if not tracks:
+        return jsonify(message="No public, embeddable videos found in this playlist."), 422
+    playlist_id = db_manager.save_ai_playlist(g.username, name, tracks, tracks[0]["cover_url"])
+    return jsonify(playlist_id=playlist_id, count=len(tracks))
+
+
 @app.route("/api/playlists/save_ai", methods=["POST"])
 def save_ai_playlist():
     data = request.get_json(silent=True) or {}
@@ -1029,9 +1105,14 @@ def next_radio_tracks():
     if username:
         prefs = db_manager.get_user_profile(username).get("preferences", {}) or {}
         user_languages = prefs.get("languages") or ["English", "Hindi"]
-        skipped_tracks = db_manager.get_user_skips(username)
+        skipped_tracks = db_manager.get_user_skips(username, seed_mood)
         
-    # Ensure languages are respected regardless of the seed track's source
+    previous = payload.get("previous", [])
+    avoid = [url for url in previous[-30:] if isinstance(url, str)] if isinstance(previous, list) else []
+    if seed_mood in POINTS:
+        regional, _ = personal_mix(seed_mood, user_languages, avoid=avoid)
+        if regional:
+            return jsonify(success=True, tracks=regional[:5])
         
     songs = recommender.get_recommendations(seed_mood, languages=user_languages, limit=5, skipped_tracks=skipped_tracks)
     return jsonify({"success": True, "tracks": catalog.prepare(songs)})
@@ -1079,8 +1160,8 @@ def dj_next():
             languages = user_langs
     
     source = (payload.get("source") or "global").strip().lower()
-    skipped_tracks = db_manager.get_user_skips(username) if username else []
-    
+    skipped_tracks = db_manager.get_user_skips(username, mood)
+
     if source == "library":
         # Fetch library tracks
         library_tracks = []
@@ -1120,9 +1201,9 @@ def dj_next():
                     seen.add(track_id)
                     unique_library.append(t)
                     
-        # Sort/Filter loosely by mood if they have tags, otherwise just shuffle
-        # For simplicity since library tracks rarely have strict mood_tags, we shuffle
         random.shuffle(unique_library)
+        unique_library.sort(key=lambda track: mood not in (track.get("mood_tags") or [])
+                            and track.get("mood") != mood)
         songs = unique_library[:8]
         
         # Fallback to global if library is totally empty
