@@ -34,20 +34,16 @@ const TUNE_MAP = {
 };
 const TUNE_FALLBACK = { calmer: "calm", energy: "energetic", happier: "happy", moodier: "sad" };
 
+// One colour per mood, used for a soft glow at the top of the page (like a Spotify header)
+const MOOD_TINT = {
+  happy: "234,88,12", sad: "37,99,235", angry: "185,28,28", calm: "5,150,105", energetic: "219,39,119",
+  romantic: "225,29,72", nostalgic: "202,138,4", focused: "124,58,237", party: "147,51,234", sleepy: "71,85,105",
+};
 const getMoodBackground = (mood) => {
-  switch (mood?.toLowerCase()) {
-    case "happy": return "radial-gradient(circle at center, #ea580c 0%, #09090b 100%)";
-    case "sad": return "radial-gradient(circle at center, #1e3a8a 0%, #09090b 100%)";
-    case "angry": return "radial-gradient(circle at center, #7f1d1d 0%, #09090b 100%)";
-    case "calm": return "radial-gradient(circle at center, #064e3b 0%, #09090b 100%)";
-    case "energetic": return "radial-gradient(circle at center, #be185d 0%, #09090b 100%)";
-    case "romantic": return "radial-gradient(circle at center, #9f1239 0%, #09090b 100%)";
-    case "nostalgic": return "radial-gradient(circle at center, #854d0e 0%, #09090b 100%)";
-    case "focused": return "radial-gradient(circle at center, #4c1d95 0%, #09090b 100%)";
-    case "party": return "radial-gradient(circle at center, #6d28d9 0%, #09090b 100%)";
-    case "sleepy": return "radial-gradient(circle at center, #0f172a 0%, #09090b 100%)";
-    default: return "radial-gradient(circle at center, rgba(0,0,0,0) 0%, rgba(9,9,11,1) 100%)";
-  }
+  const rgb = MOOD_TINT[mood?.toLowerCase()];
+  return rgb
+    ? `radial-gradient(120% 60% at 50% 0%, rgba(${rgb},0.28) 0%, rgba(${rgb},0.08) 45%, rgba(9,9,11,0) 75%)`
+    : "radial-gradient(120% 60% at 50% 0%, rgba(212,175,55,0.07) 0%, rgba(9,9,11,0) 70%)";
 };
 
 export default function App() {
@@ -619,9 +615,9 @@ export default function App() {
 
   // ── Listen together (party room), opened from the top bar ───────────────────
   const renderPartyPanel = () => (
-    <div className="p-6 sm:p-8 border rounded-3xl bg-gradient-to-br from-purple-900/20 via-black to-black border-purple-500/20 backdrop-blur-2xl">
+    <div className="card-pad sm:p-8">
             <div className="text-center mb-8">
-              <h3 className="font-serif text-3xl text-purple-300 mb-2">Party Session</h3>
+              <h3 className="page-title mb-1">Listen together</h3>
               <p className="text-sm text-zinc-400">
                 Sync music, queue songs, and chat with friends in real-time.
               </p>
@@ -639,14 +635,14 @@ export default function App() {
                 <button
                   onClick={createParty}
                   disabled={partyLoading}
-                  className="w-full py-4 bg-purple-600 text-white font-semibold rounded-2xl hover:bg-purple-500 hover:shadow-[0_0_20px_rgba(168,85,247,0.4)] transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                  className="btn-primary w-full py-3.5 text-base"
                 >
-                  {partyLoading ? "Creating..." : "🎤 Host a Party Room"}
+                  {partyLoading ? "Creating..." : "🎤 Host a room"}
                 </button>
 
                 <div className="flex items-center gap-3">
                   <div className="flex-1 h-px bg-white/10" />
-                  <span className="text-[10px] text-zinc-500 uppercase tracking-widest font-medium">or join</span>
+                  <span className="meta">or join</span>
                   <div className="flex-1 h-px bg-white/10" />
                 </div>
 
@@ -657,7 +653,7 @@ export default function App() {
                     onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
                     placeholder="ENTER CODE"
                     maxLength={4}
-                    className="flex-1 p-4 bg-black/60 border border-white/10 rounded-2xl text-white text-center text-xl tracking-[0.5em] font-black uppercase placeholder:text-zinc-700 placeholder:tracking-widest placeholder:text-sm placeholder:font-normal focus:outline-none focus:border-purple-500 focus:bg-purple-900/10 transition-all"
+                    className="flex-1 input py-3.5 text-center text-xl tracking-[0.4em] font-bold uppercase placeholder:text-zinc-700 placeholder:tracking-widest placeholder:text-sm placeholder:font-normal focus:outline-none transition-all"
                   />
                   <button
                     onClick={joinParty}
@@ -676,19 +672,18 @@ export default function App() {
                 <div className="md:col-span-7 space-y-6">
                   {/* Host Auto-DJ Panel */}
                   {isHost && (
-                    <div className="p-5 bg-purple-500/10 border border-purple-500/20 rounded-2xl relative overflow-hidden backdrop-blur-sm">
-                       <div className="absolute top-0 right-0 w-32 h-32 bg-purple-500/20 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none"></div>
+                    <div className="card p-5 relative overflow-hidden">
                        <div className="flex justify-between items-center mb-4 relative z-10">
                          <div>
                            <h4 className="text-sm font-bold text-white flex items-center gap-2">
                              <span>🤖</span> Party Auto-DJ
                            </h4>
-                           <p className="text-[10px] text-purple-200 mt-1">Adds songs that match the vibe of what's playing now.</p>
+                           <p className="meta mt-1">Adds songs that match the vibe of what's playing now.</p>
                          </div>
                        </div>
                        <button 
                          onClick={() => fetchDJTracksForParty(djEnergy, djVibe)} 
-                         className="w-full py-3 bg-purple-600 rounded-xl text-sm font-bold text-white hover:bg-purple-500 hover:shadow-[0_0_15px_rgba(168,85,247,0.4)] transition-all relative z-10 disabled:opacity-50" 
+                         className="btn-primary w-full" 
                          disabled={djLoading}
                        >
                          {djLoading ? "Generating..." : "✨ Generate & Add 8 Tracks"}
@@ -697,11 +692,11 @@ export default function App() {
                   )}
 
                   {/* Room Info Header */}
-                  <div className="flex items-center justify-between p-5 bg-purple-500/10 border border-purple-500/20 rounded-2xl backdrop-blur-sm">
+                  <div className="card p-5 flex items-center justify-between">
                     <div>
-                      <p className="text-[10px] uppercase tracking-widest text-zinc-500 mb-1">{isHost ? 'Your Room' : 'Connected to Room'}</p>
+                      <p className="eyebrow mb-1">{isHost ? 'Your Room' : 'Connected to Room'}</p>
                       <div className="flex items-center gap-3">
-                        <p className="text-4xl font-black tracking-[0.3em] text-white drop-shadow-[0_0_10px_rgba(168,85,247,0.5)]">{partyCode}</p>
+                        <p className="text-4xl font-black tracking-[0.3em] text-white">{partyCode}</p>
                         <button 
                           onClick={() => {
                             navigator.clipboard.writeText(partyCode);
@@ -717,20 +712,20 @@ export default function App() {
                     <div className="text-right flex flex-col items-end">
                       <div className="flex -space-x-2 mb-2">
                         {partyGuests.slice(0, 5).map((g, i) => (
-                          <div key={i} className="w-8 h-8 rounded-full bg-gradient-to-br from-purple-500 to-pink-500 border-2 border-black flex items-center justify-center text-xs font-bold text-white shadow-lg" title={g}>
+                          <div key={i} className="w-8 h-8 rounded-full bg-surface-3 border-2 border-zinc-950 flex items-center justify-center text-xs font-bold text-white" title={g}>
                             {g.charAt(0).toUpperCase()}
                           </div>
                         ))}
                         {partyGuests.length > 5 && (
-                          <div className="w-8 h-8 rounded-full bg-zinc-800 border-2 border-black flex items-center justify-center text-[10px] font-bold text-zinc-400">
+                          <div className="w-8 h-8 rounded-full bg-surface-3 border-2 border-zinc-950 flex items-center justify-center text-[11px] font-bold text-zinc-400">
                             +{partyGuests.length - 5}
                           </div>
                         )}
-                        <div className="w-8 h-8 rounded-full bg-gradient-to-br from-gold-500 to-orange-500 border-2 border-black flex items-center justify-center text-xs font-bold text-black shadow-lg z-10" title={partyHost}>
+                        <div className="w-8 h-8 rounded-full bg-gold-500 border-2 border-zinc-950 flex items-center justify-center text-xs font-bold text-black z-10" title={partyHost}>
                           👑
                         </div>
                       </div>
-                      <p className="text-[10px] text-zinc-400 font-medium tracking-wider uppercase">
+                      <p className="meta">
                         <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400 mr-1.5 animate-pulse"></span>
                         {1 + partyGuests.length} Online
                       </p>
@@ -739,16 +734,16 @@ export default function App() {
 
                   {/* Now Playing (Host's Track) */}
                   {partyNowPlaying && (
-                    <div className="p-4 bg-gradient-to-r from-purple-900/30 to-black border border-purple-500/20 rounded-2xl animate-fade-in relative overflow-hidden group shadow-lg">
+                    <div className="card p-4 animate-fade-in relative overflow-hidden">
                       <div className="absolute top-0 right-0 p-3 opacity-20">
-                        <svg className="w-16 h-16 text-purple-400 animate-spin-slow" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/></svg>
+                        <svg className="w-16 h-16 text-gold-500/50 animate-spin-slow" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/></svg>
                       </div>
-                      <p className="text-[10px] uppercase tracking-widest text-purple-400 font-bold mb-3 flex items-center gap-2">
+                      <p className="text-xs font-semibold text-gold-400 mb-3 flex items-center gap-2">
                         <span className="flex items-end gap-[2px] h-3">
-                          <span className="w-0.5 h-full bg-purple-400 animate-eq-1"></span>
-                          <span className="w-0.5 h-3/4 bg-purple-400 animate-eq-2"></span>
-                          <span className="w-0.5 h-full bg-purple-400 animate-eq-3"></span>
-                          <span className="w-0.5 h-1/2 bg-purple-400 animate-eq-1"></span>
+                          <span className="w-0.5 h-full bg-gold-400 animate-eq-1"></span>
+                          <span className="w-0.5 h-3/4 bg-gold-400 animate-eq-2"></span>
+                          <span className="w-0.5 h-full bg-gold-400 animate-eq-3"></span>
+                          <span className="w-0.5 h-1/2 bg-gold-400 animate-eq-1"></span>
                         </span>
                         Syncing with Host
                       </p>
@@ -775,11 +770,11 @@ export default function App() {
                         onFocus={() => songRequest.trim() && setShowSuggestions(true)}
                         onBlur={() => setTimeout(() => setShowSuggestions(false), 200)}
                         placeholder="Search for a song to request..."
-                        className="flex-1 py-4 pl-12 pr-4 bg-black/40 border border-white/10 rounded-2xl text-white text-sm placeholder:text-zinc-500 focus:outline-none focus:border-purple-500 focus:bg-purple-900/10 transition-all shadow-inner"
+                        className="input py-3 pl-12 pr-4"
                       />
                       {requestLoading && (
                         <div className="absolute right-4 top-4">
-                          <span className="animate-spin inline-block w-5 h-5 border-2 border-zinc-500 border-t-purple-500 rounded-full"></span>
+                          <span className="animate-spin inline-block w-5 h-5 border-2 border-zinc-500 border-t-gold-500 rounded-full"></span>
                         </div>
                       )}
                     </div>
@@ -795,10 +790,10 @@ export default function App() {
                           >
                             <img src={track.cover_url || '/logo.png'} alt="" className="w-12 h-12 rounded-lg object-cover mr-3 shadow-md" />
                             <div className="flex-1 min-w-0">
-                              <p className="text-sm text-white truncate font-medium group-hover:text-purple-300 transition-colors">{track.track_name}</p>
+                              <p className="text-sm text-white truncate font-medium group-hover:text-gold-400 transition-colors">{track.track_name}</p>
                               <p className="text-xs text-zinc-400 truncate">{track.artist_name}</p>
                             </div>
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-purple-400 bg-purple-400/10 px-3 py-1.5 rounded-full whitespace-nowrap ml-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                            <span className="tag ml-2 text-gold-400 border-gold-500/40 opacity-0 group-hover:opacity-100 transition-opacity">
                               Add
                             </span>
                           </button>
@@ -809,7 +804,7 @@ export default function App() {
 
                   {/* Party Queue */}
                   <div className="bg-black/30 border border-white/5 rounded-2xl p-4">
-                    <p className="text-[10px] tracking-widest uppercase text-zinc-500 font-bold mb-4 px-1">Shared Queue ({partyQueue.length})</p>
+                    <p className="label mb-3 px-1">Shared Queue ({partyQueue.length})</p>
                     {partyQueue.length > 0 ? (
                       <div className="space-y-2 max-h-[300px] overflow-y-auto pr-1 custom-scrollbar">
                         {partyQueue.map((track, idx) => (
@@ -827,13 +822,13 @@ export default function App() {
                               onClick={() => playFromPartyQueue(track)}
                             >
                               <p className="text-sm text-white truncate font-medium group-hover:text-gold-400 transition-colors">{track.track_name}</p>
-                              <p className="text-[10px] text-zinc-500 truncate uppercase tracking-wider">{track.artist_name}</p>
+                              <p className="meta truncate">{track.artist_name}</p>
                             </div>
                             <button
                               onClick={() => upvoteTrack(idx)}
                               className={`flex items-center gap-1.5 px-3 py-1.5 border rounded-full text-xs transition-all shadow-inner ${
                                 track.voted_by?.includes(currentUser?.username || "Guest") 
-                                  ? "bg-purple-500 border-purple-400 text-white shadow-[0_0_10px_rgba(168,85,247,0.4)]" 
+                                  ? "bg-gold-500 border-gold-500 text-black" 
                                   : "bg-black/40 border-white/5 hover:bg-white/10 hover:border-white/20 text-zinc-400 hover:text-white"
                               }`}
                             >
@@ -856,7 +851,7 @@ export default function App() {
                 <div className="md:col-span-5 flex flex-col h-[600px] md:h-auto">
                   <div className="flex-1 flex flex-col bg-black/40 border border-white/5 rounded-2xl overflow-hidden mb-4 relative shadow-inner">
                     <div className="p-3 bg-white/5 border-b border-white/5">
-                      <p className="text-[10px] tracking-widest uppercase text-zinc-400 font-bold flex items-center gap-2">
+                      <p className="label flex items-center gap-2">
                         <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
                         Live Chat
                       </p>
@@ -873,8 +868,8 @@ export default function App() {
                           const isMe = msg.username === currentUser?.username;
                           return (
                             <div key={idx} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
-                              <span className="text-[9px] text-zinc-500 mb-0.5 px-1">{msg.username}</span>
-                              <div className={`px-3 py-2 rounded-2xl max-w-[85%] text-sm ${isMe ? 'bg-purple-600 text-white rounded-tr-sm' : 'bg-white/10 text-zinc-200 rounded-tl-sm'}`}>
+                              <span className="text-[11px] text-zinc-500 mb-0.5 px-1">{msg.username}</span>
+                              <div className={`px-3 py-2 rounded-2xl max-w-[85%] text-sm ${isMe ? 'bg-gold-500 text-black rounded-tr-sm' : 'bg-white/10 text-zinc-200 rounded-tl-sm'}`}>
                                 {msg.text}
                               </div>
                             </div>
@@ -890,12 +885,12 @@ export default function App() {
                           value={chatInput}
                           onChange={(e) => setChatInput(e.target.value)}
                           placeholder="Send a message..."
-                          className="flex-1 bg-black/50 border border-white/10 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-purple-500"
+                          className="input flex-1 py-2"
                         />
                         <button
                           type="submit"
                           disabled={!chatInput.trim()}
-                          className="bg-purple-600 text-white p-2 rounded-xl hover:bg-purple-500 disabled:opacity-50 transition-colors flex items-center justify-center"
+                          className="btn-primary w-10 h-10 px-0 py-0 shrink-0"
                         >
                           <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" /></svg>
                         </button>
@@ -906,7 +901,7 @@ export default function App() {
                   {/* Leave Party */}
                   <button
                     onClick={leaveParty}
-                    className="w-full py-4 bg-red-500/10 text-red-400 text-sm font-bold tracking-widest uppercase rounded-2xl border border-red-500/20 hover:bg-red-500/20 hover:shadow-[0_0_15px_rgba(239,68,68,0.2)] transition-all"
+                    className="btn-danger w-full py-3"
                   >
                     Leave Room
                   </button>
@@ -922,32 +917,24 @@ export default function App() {
 
   return (
     <div className={`relative min-h-screen font-sans text-zinc-200 bg-zinc-950 overflow-x-clip ${queue.length > 0 ? 'pb-44 md:pb-28' : 'pb-20 md:pb-0'}`}>
-      {/* Ambient background, tinted by the current mood */}
+      {/* Background: solid dark with a soft glow tinted by the current mood */}
       <div
-        className="fixed inset-0 z-0 bg-center bg-cover opacity-30 mix-blend-luminosity"
-        style={{
-          backgroundImage: 'url("https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?q=80&w=2560&auto=format&fit=crop")',
-          backgroundColor: "#09090b",
-        }}
-      />
-      <div
-        className="fixed inset-0 z-0 opacity-70 transition-all duration-1000 mix-blend-color"
+        className="fixed inset-x-0 top-0 h-[70vh] z-0 pointer-events-none transition-[background] duration-1000"
         style={{ background: getMoodBackground(detectedMood) }}
       />
-      <div className="fixed inset-0 z-0 bg-[radial-gradient(circle_at_center,rgba(0,0,0,0)_0%,rgba(9,9,11,1)_100%)] opacity-80" />
 
       {/* PWA Install Banner */}
       {deferredPrompt && (
-        <div className="fixed top-0 left-0 right-0 bg-zinc-900 border-b border-gold-500/30 text-white px-4 py-3 flex items-center justify-between z-50 shadow-lg">
+        <div className="fixed top-0 inset-x-0 z-50 bg-surface-2 border-b border-white/10 text-white px-4 py-3 flex items-center justify-between shadow-lg">
           <div className="flex items-center gap-3">
             <img src="/pwa-192x192.png" alt="EchoMood" className="w-8 h-8 rounded-lg shadow-lg" />
             <div className="flex flex-col">
-              <span className="text-sm font-bold text-white tracking-wide">Install EchoMood</span>
-              <span className="text-[10px] text-zinc-300">Add to your home screen for the full app experience.</span>
+              <span className="text-sm font-semibold text-white">Install EchoMood</span>
+              <span className="meta">Add it to your home screen for the full app experience.</span>
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <button onClick={handleInstallClick} className="bg-gold-500 text-black text-xs font-bold px-4 py-1.5 rounded-full hover:bg-gold-400 transition-colors shadow-lg">
+            <button onClick={handleInstallClick} className="btn-primary px-4 py-1.5 text-xs">
               Install
             </button>
             <button onClick={() => setDeferredPrompt(null)} className="text-zinc-400 hover:text-white p-1" aria-label="Dismiss">✕</button>
@@ -986,7 +973,7 @@ export default function App() {
               <div className="flex items-center gap-2">
               <button
                 onClick={() => setShowParty(true)}
-                className="relative flex items-center gap-2 h-9 px-3 rounded-full bg-white/10 text-white text-sm hover:bg-white/20 transition-colors"
+                className="relative btn h-9 px-3 bg-white/10 text-white hover:bg-white/20 font-medium"
                 title={partyCode ? `In room ${partyCode}` : "Listen together with friends"}
               >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-4 h-4"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></svg>
@@ -1058,7 +1045,7 @@ export default function App() {
 
       {/* Mobile bottom navigation */}
       {isDashboard && profileChecked && (
-        <nav className="fixed bottom-0 left-0 right-0 z-40 md:hidden bg-black/90 backdrop-blur-lg border-t border-white/10 h-16 flex justify-around items-center px-1">
+        <nav className="fixed bottom-0 left-0 right-0 z-40 md:hidden bg-black border-t border-white/[0.06] h-16 flex justify-around items-center px-1">
           {NAV_ITEMS.map(({ id, label, short, icon }) => (
             <button
               key={id}
@@ -1068,7 +1055,7 @@ export default function App() {
               }`}
             >
               {icon}
-              <span className="text-[10px]">{short || label}</span>
+              <span className="text-[11px]">{short || label}</span>
             </button>
           ))}
         </nav>

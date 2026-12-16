@@ -14,7 +14,7 @@ export default function AuthScreen({ setAuth }) {
 
   const [showPassword, setShowPassword] = useState(false);
 
-  const submitLabel = mode === "login" ? "Login" : mode === "register" ? "Register" : "Reset Password";
+  const submitLabel = mode === "login" ? "Log in" : mode === "register" ? "Create account" : "Reset password";
   const endpoint = mode === "login" ? "/api/auth/login" : mode === "register" ? "/api/auth/register" : "/api/auth/reset_password";
 
   const finishSignIn = (session) => {
@@ -67,14 +67,14 @@ export default function AuthScreen({ setAuth }) {
   if (registration) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-zinc-950 p-6">
-        <div className="w-full max-w-xl space-y-5 rounded-3xl border border-white/10 bg-white/5 p-10">
-          <h1 className="text-3xl font-serif text-white">Save your recovery code</h1>
+        <div className="w-full max-w-md card p-6 sm:p-8 space-y-4">
+          <h1 className="text-2xl font-bold text-white">Save your recovery code</h1>
           <p className="text-sm text-zinc-300">Copy this one-time code somewhere safe. You can use it to reset your password.</p>
-          <code className="block select-all break-all rounded-xl bg-zinc-950 p-4 text-gold-400">{registration.code}</code>
+          <code className="block select-all break-all rounded-xl bg-zinc-950 p-4 font-mono text-sm text-gold-300">{registration.code}</code>
           <button
             type="button"
             onClick={() => finishSignIn(registration.session)}
-            className="w-full rounded-2xl bg-gold-500 p-4 font-semibold text-black"
+            className="btn-primary w-full py-3.5"
           >
             Continue
           </button>
@@ -84,20 +84,17 @@ export default function AuthScreen({ setAuth }) {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-6 bg-[radial-gradient(circle_at_top,_rgba(99,102,241,0.15),_transparent_50%),linear-gradient(180deg,_#020617,_#09090b)]">
-      <div className="w-full max-w-xl p-10 border border-white/10 rounded-3xl bg-white/5 backdrop-blur-2xl shadow-2xl shadow-black/20">
-        <div className="mb-8 text-center">
-          <p className="text-xs tracking-[0.35em] uppercase text-zinc-400 mb-2">
-            Echomood Authentication
-          </p>
-          <h1 className="text-4xl font-serif text-white">Welcome Back</h1>
-          <p className="mt-3 text-sm text-zinc-400">
-            Use your credentials to access your personalized vault and mood
-            presets.
-          </p>
+    <div className="min-h-screen flex items-center justify-center p-4 sm:p-6 bg-zinc-950 bg-[radial-gradient(120%_60%_at_50%_0%,rgba(212,175,55,0.10),transparent_70%)]">
+      <div className="w-full max-w-md card p-6 sm:p-8 shadow-2xl">
+        <div className="mb-6 text-center">
+          <p className="font-serif italic text-3xl text-white mb-4">Echomood</p>
+          <h1 className="text-2xl font-bold text-white">
+            {mode === "register" ? "Create your account" : mode === "forgot_password" ? "Reset your password" : "Welcome back"}
+          </h1>
+          <p className="mt-1 text-sm text-zinc-400">Music that matches how you feel.</p>
         </div>
 
-        <div className="flex items-center justify-center gap-4 mb-8">
+        <div className="flex items-center justify-center gap-2 mb-6">
           {["login", "register"].map((option) => (
             <button
               key={option}
@@ -109,37 +106,33 @@ export default function AuthScreen({ setAuth }) {
                 setPassword("");
                 setRecoveryCode("");
               }}
-              className={`px-5 py-2 text-sm uppercase tracking-[0.2em] rounded-full transition ${
-                mode === option
-                  ? "bg-gold-500 text-black"
-                  : "bg-white/5 text-white hover:bg-white/10"
-              }`}
+              className={`chip ${mode === option ? "chip-active" : ""}`}
             >
-              {option}
+              {option === "login" ? "Log in" : "Sign up"}
             </button>
           ))}
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-6">
+        <form onSubmit={handleSubmit} className="space-y-5">
           <div>
-            <label className="block text-xs uppercase tracking-[0.2em] text-zinc-400 mb-2">
+            <label className="label block mb-1.5">
               Username
             </label>
             <input
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              className="w-full rounded-2xl bg-zinc-950/70 border border-white/10 px-4 py-4 text-white outline-none focus:border-gold-500"
+              className="input py-3"
               placeholder="Type your username"
               autoComplete="username"
             />
           </div>
           {mode === "forgot_password" && (
-            <label className="block text-xs uppercase tracking-[0.2em] text-zinc-400">
+            <label className="label block">
               Recovery Code
               <input
                 value={recoveryCode}
                 onChange={(e) => setRecoveryCode(e.target.value)}
-                className="mt-2 w-full rounded-2xl bg-zinc-950/70 border border-white/10 px-4 py-4 text-white"
+                className="input mt-1.5 py-3"
                 autoCapitalize="none"
                 spellCheck={false}
                 required
@@ -147,7 +140,7 @@ export default function AuthScreen({ setAuth }) {
             </label>
           )}
           <div className="relative">
-            <label className="block text-xs uppercase tracking-[0.2em] text-zinc-400 mb-2">
+            <label className="label block mb-1.5">
               {mode === "forgot_password" ? "New Password" : "Password"}
             </label>
             <input
@@ -157,7 +150,7 @@ export default function AuthScreen({ setAuth }) {
               maxLength={mode === "login" ? undefined : 128}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full rounded-2xl bg-zinc-950/70 border border-white/10 px-4 py-4 pr-12 text-white outline-none focus:border-gold-500"
+              className="input py-3 pr-12"
               placeholder={mode === "forgot_password" ? "Type your new password" : "Type your password"}
               autoComplete={
                 mode === "login" ? "current-password" : "new-password"
@@ -166,7 +159,7 @@ export default function AuthScreen({ setAuth }) {
             <button
               type="button"
               onClick={() => setShowPassword(!showPassword)}
-              className="absolute right-4 top-10 text-zinc-400 hover:text-white"
+              className="absolute right-3 top-[2.35rem] text-zinc-400 hover:text-white"
               title="Toggle Password Visibility"
             >
               {showPassword ? (
@@ -178,7 +171,7 @@ export default function AuthScreen({ setAuth }) {
           </div>
 
           {mode !== "login" && (
-            <p className="text-sm text-zinc-400">Use 15 to 128 characters for your password.</p>
+            <p className="meta">Use 15 to 128 characters for your password.</p>
           )}
 
           {notice && <p role="status" className="text-sm text-gold-400">{notice}</p>}
@@ -193,15 +186,15 @@ export default function AuthScreen({ setAuth }) {
                   setNotice("");
                   setPassword("");
                 }}
-                className="text-xs text-gold-500 hover:text-gold-400 transition-colors"
+                className="text-xs font-medium text-gold-400 hover:text-gold-300"
               >
-                Forgot Password?
+                Forgot password?
               </button>
             </div>
           )}
 
           {message && (
-            <div className="rounded-2xl border border-red-400/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+            <div className="rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
               {message}
             </div>
           )}
@@ -209,7 +202,7 @@ export default function AuthScreen({ setAuth }) {
           <button
             type="submit"
             disabled={status === "loading"}
-            className="w-full rounded-2xl bg-gold-500 px-5 py-4 text-sm font-semibold uppercase tracking-[0.2em] text-black transition hover:bg-gold-400 disabled:opacity-70"
+            className="btn-primary w-full py-3.5 text-base"
           >
             {status === "loading" ? "PLEASE WAIT..." : submitLabel}
           </button>

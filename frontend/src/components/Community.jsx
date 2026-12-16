@@ -98,7 +98,7 @@ export default function Community({ username, onPlayTrack }) {
       <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-20 animate-fade-in text-white">
         <button 
           onClick={() => setActivePlaylist(null)}
-          className="text-zinc-400 hover:text-white flex items-center gap-2 mb-8 text-sm uppercase tracking-widest transition-colors"
+          className="text-zinc-400 hover:text-white flex items-center gap-2 mb-8 text-sm transition-colors"
         >
           <span>←</span> Back
         </button>
@@ -112,10 +112,10 @@ export default function Community({ username, onPlayTrack }) {
             )}
           </div>
           <div className="flex flex-col items-center md:items-start w-full">
-            <p className="text-xs uppercase tracking-widest text-gold-400 block mb-2 font-bold">{isBlend ? 'Community Blend' : 'Shared Playlist'}</p>
+            <p className="text-xs text-gold-400 block mb-2 font-bold">{isBlend ? 'Community Blend' : 'Shared Playlist'}</p>
             <h1 className="text-2xl sm:text-4xl md:text-5xl lg:text-7xl font-black text-white tracking-tighter mb-4">{name}</h1>
             <p className="text-zinc-400 text-sm">{description}</p>
-            <p className="text-zinc-500 text-xs mt-2 font-bold tracking-widest uppercase">
+            <p className="text-zinc-500 text-xs mt-2 font-bold">
               Echomood • {tracks?.length || 0} songs
             </p>
           </div>
@@ -124,7 +124,7 @@ export default function Community({ username, onPlayTrack }) {
         <div className="mb-10 flex gap-3 sm:gap-4 items-center justify-center md:justify-start flex-wrap">
           <button 
             onClick={() => onPlayTrack(tracks[0], tracks)}
-            className="w-14 h-14 sm:w-16 sm:h-16 flex items-center justify-center rounded-full bg-gold-500 text-black hover:scale-105 transition-all shadow-[0_0_20px_rgba(234,179,8,0.3)] hover:shadow-[0_0_30px_rgba(234,179,8,0.5)] shrink-0"
+            className="w-14 h-14 sm:w-16 sm:h-16 flex items-center justify-center rounded-full bg-gold-500 text-black hover:scale-105 transition-all shrink-0"
           >
             <span className="text-xl sm:text-2xl ml-1">▶</span>
           </button>
@@ -178,7 +178,7 @@ export default function Community({ username, onPlayTrack }) {
       <div className="w-full text-white animate-fade-in">
         <button 
           onClick={handleBack}
-          className="mb-6 px-4 py-2 text-xs tracking-widest uppercase border border-white/20 rounded-full hover:bg-white/10 transition-colors"
+          className="mb-6 px-4 py-2 text-xs border border-white/20 rounded-full hover:bg-white/10 transition-colors"
         >
           ← Back to Community
         </button>
@@ -188,13 +188,13 @@ export default function Community({ username, onPlayTrack }) {
         ) : userProfile ? (
           <div>
             <div className="mb-10 text-center">
-              <div className="w-24 h-24 mx-auto bg-gradient-to-tr from-gold-500 to-purple-500 rounded-full mb-4 flex items-center justify-center text-3xl font-bold text-black shadow-[0_0_30px_rgba(212,175,55,0.3)]">
+              <div className="w-24 h-24 mx-auto bg-gradient-to-tr from-gold-500 to-gold-700 rounded-full mb-4 flex items-center justify-center text-3xl font-bold text-black">
                 {selectedUser.charAt(0).toUpperCase()}
               </div>
-              <h2 className="text-4xl font-bold font-serif mb-2">{selectedUser}</h2>
+              <h2 className="text-4xl font-bold mb-2">{selectedUser}</h2>
               <div className="flex justify-center gap-2 mb-4">
                 {userProfile.preferences?.vibes?.map(v => (
-                  <span key={v} className="px-2 py-1 text-[10px] uppercase tracking-wider bg-white/10 rounded border border-white/5 text-gold-300">{v}</span>
+                  <span key={v} className="px-2 py-1 text-[11px] bg-white/10 rounded border border-white/5 text-gold-300">{v}</span>
                 ))}
               </div>
               <button
@@ -212,7 +212,7 @@ export default function Community({ username, onPlayTrack }) {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
               {/* Liked Songs */}
-              <div className="bg-black/30 border border-white/10 rounded-3xl p-6">
+              <div className="bg-black/30 border border-white/10 rounded-2xl p-6">
                 <h3 className="text-xl font-bold mb-4 flex items-center gap-2">❤️ Liked Songs <span className="text-sm font-normal text-zinc-500">({userProfile.liked_songs?.length || 0})</span></h3>
                 <div className="space-y-2 max-h-96 overflow-y-auto pr-2">
                   {userProfile.liked_songs?.length > 0 ? (
@@ -237,7 +237,7 @@ export default function Community({ username, onPlayTrack }) {
               </div>
 
               {/* Playlists */}
-              <div className="bg-black/30 border border-white/10 rounded-3xl p-6">
+              <div className="bg-black/30 border border-white/10 rounded-2xl p-6">
                 <h3 className="text-xl font-bold mb-4 flex items-center gap-2">🎵 Playlists <span className="text-sm font-normal text-zinc-500">({userProfile.playlists?.length || 0})</span></h3>
                 <div className="space-y-4 max-h-96 overflow-y-auto pr-2">
                   {userProfile.playlists?.length > 0 ? (
@@ -301,12 +301,12 @@ export default function Community({ username, onPlayTrack }) {
   return (
     <div className="w-full animate-fade-in">
       <div className="mb-8">
-        <h2 className="text-3xl font-serif text-white mb-2">Community</h2>
+        <h2 className="text-3xl font-bold text-white mb-2">Community</h2>
         <p className="text-zinc-400">Discover public profiles and listen to what others are curating.</p>
       </div>
 
       {users.length === 0 ? (
-        <div className="text-center py-20 border border-dashed border-white/20 rounded-3xl bg-white/5">
+        <div className="text-center py-20 border border-dashed border-white/20 rounded-2xl bg-white/5">
           <p className="text-zinc-400 mb-2">No public users found.</p>
           <p className="text-sm text-zinc-500">Go to your Profile settings to make your account public!</p>
         </div>
@@ -316,7 +316,7 @@ export default function Community({ username, onPlayTrack }) {
             <div 
               key={u.username}
               onClick={() => loadUserProfile(u.username)}
-              className="bg-white/5 border border-white/10 rounded-3xl p-6 flex flex-col items-center cursor-pointer hover:bg-white/10 hover:border-gold-500/50 transition-all hover:scale-105 group"
+              className="bg-white/5 border border-white/10 rounded-2xl p-6 flex flex-col items-center cursor-pointer hover:bg-white/10 hover:border-gold-500/50 transition-all hover:scale-105 group"
             >
               <div className="w-16 h-16 bg-zinc-800 rounded-full mb-4 flex items-center justify-center text-xl font-bold text-white group-hover:text-gold-400 transition-colors">
                 {u.username.charAt(0).toUpperCase()}

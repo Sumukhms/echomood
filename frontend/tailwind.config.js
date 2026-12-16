@@ -7,15 +7,25 @@ export default {
   theme: {
     extend: {
       colors: {
+        // Single accent. 500 is the brand gold; lighter shades for hover/text on dark.
         gold: {
-          400: '#F3E5AB', // Soft champagne
-          500: '#D4AF37', // Classic metallic gold
-          600: '#AA8C2C', // Deep gold for hover states
-        }
+          300: '#EBD58A',
+          400: '#E2C35A',
+          500: '#D4AF37',
+          600: '#B8952A',
+          700: '#8F7320',
+        },
+        // Solid dark surfaces (instead of translucent "glass")
+        surface: {
+          DEFAULT: '#141418',
+          2: '#1C1C22',
+          3: '#26262E',
+        },
       },
       fontFamily: {
+        // Serif is only for the "Echomood" wordmark; everything else is Inter.
         serif: ['"Playfair Display"', 'serif'],
-        sans: ['Montserrat', 'sans-serif'],
+        sans: ['Inter', 'system-ui', '-apple-system', 'Segoe UI', 'sans-serif'],
       },
       animation: {
         'spin-slow': 'spin 4s linear infinite',

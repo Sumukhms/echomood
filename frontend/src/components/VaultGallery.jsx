@@ -51,17 +51,17 @@ export default function VaultGallery({ username, onPlayTrack }) {
   };
 
   return (
-    <div className="w-full border rounded-3xl border-white/10 bg-white/5 backdrop-blur-xl p-6">
+    <div className="w-full">
       <div className="mb-6">
-        <p className="text-xs tracking-widest text-zinc-500 uppercase mb-2">
-          Personal Vault Library
+        <p className="eyebrow mb-1">
+          Only visible to you
         </p>
-        <h3 className="font-serif text-2xl text-white">Saved Tracks</h3>
+        <h3 className="section-title">Your uploads</h3>
       </div>
 
       {/* Loading */}
       {isLoading && (
-        <div className="p-8 text-center border rounded-2xl border-white/10 bg-black/20">
+        <div className="card p-8 text-center">
           <p className="text-sm text-zinc-300">Loading your vault…</p>
         </div>
       )}
@@ -75,7 +75,7 @@ export default function VaultGallery({ username, onPlayTrack }) {
 
       {/* Empty */}
       {!isLoading && !error && tracks.length === 0 && (
-        <div className="p-10 text-center border rounded-2xl border-white/10 bg-black/20">
+        <div className="card p-10 text-center">
           <p className="text-sm text-zinc-300">Your vault is empty.</p>
           <p className="text-xs text-zinc-500 mt-2">
             Upload an MP3 above, or save tracks from the AI DJ recommendations using the ♡ button.
@@ -89,18 +89,18 @@ export default function VaultGallery({ username, onPlayTrack }) {
           {tracks.map((track, index) => (
             <div
               key={`${track.file_url}-${index}`}
-              className="relative flex flex-col p-4 transition-all duration-500 border group bg-white/5 backdrop-blur-md border-white/10 rounded-2xl hover:bg-white/10 hover:-translate-y-1 hover:shadow-[0_10px_30px_rgba(212,175,55,0.15)]"
+              className="card relative flex flex-col p-4 transition-colors group hover:bg-surface-2"
             >
               {/* Track info */}
               <div className="pb-3">
-                <h4 className="font-serif text-lg text-white truncate group-hover:text-gold-400 transition-colors">
+                <h4 className="text-base font-semibold text-white truncate">
                   {track.track_name}
                 </h4>
-                <p className="text-sm font-light text-zinc-400 truncate mt-0.5">
+                <p className="text-sm text-zinc-400 truncate mt-0.5">
                   {track.artist_name}
                 </p>
                 {track.is_external && (
-                  <p className="text-[10px] tracking-widest uppercase text-gold-500/60 mt-1">
+                  <p className="meta mt-1">
                     YouTube
                   </p>
                 )}
@@ -112,7 +112,7 @@ export default function VaultGallery({ username, onPlayTrack }) {
                   {track.mood_tags.map((tag) => (
                     <span
                       key={`${track.file_url}-${tag}`}
-                      className="px-2 py-1 text-[10px] tracking-widest uppercase rounded-full border border-gold-500/40 text-gold-300 bg-gold-500/10"
+                      className="tag"
                     >
                       {tag}
                     </span>
@@ -125,7 +125,7 @@ export default function VaultGallery({ username, onPlayTrack }) {
                 <>
                   <button
                     onClick={() => toggleExternalPlayer(track.file_url)}
-                    className="w-full py-2 mt-auto text-xs tracking-widest uppercase rounded-xl border border-gold-500/50 text-gold-300 hover:bg-gold-500/20 transition-all"
+                    className="btn-secondary w-full mt-auto py-2 text-xs"
                   >
                     {activeExternalUrl === track.file_url
                       ? "Hide Player"
@@ -146,7 +146,7 @@ export default function VaultGallery({ username, onPlayTrack }) {
               ) : (
                 <button
                   onClick={() => handleLocalPlay(track)}
-                  className="w-full py-2 mt-auto text-xs tracking-widest uppercase rounded-xl border border-gold-500/50 text-gold-300 hover:bg-gold-500/20 transition-all"
+                  className="btn-secondary w-full mt-auto py-2 text-xs"
                 >
                   Play
                 </button>

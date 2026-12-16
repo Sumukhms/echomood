@@ -30,18 +30,18 @@ function RecoveryCodeSettings() {
   };
 
   return (
-    <section className="mb-4 space-y-3 rounded-xl border border-white/10 p-5">
-      <h2 className="font-semibold text-white">Password recovery</h2>
+    <section className="card-pad space-y-3">
+      <h2 className="section-title">Password recovery</h2>
       <p className="text-sm text-zinc-400">Generating a recovery code replaces any previous code. Each code can be used once.</p>
       {code ? (
         <div className="space-y-3">
           <p className="text-sm text-zinc-300">Copy this code somewhere safe before closing it.</p>
-          <code className="block select-all break-all rounded-lg bg-zinc-950 p-3 text-gold-400">{code}</code>
-          <button type="button" onClick={() => setCode("")} className="text-sm text-gold-400">Done</button>
+          <code className="block select-all break-all rounded-lg bg-zinc-950 p-3 font-mono text-sm text-gold-300">{code}</code>
+          <button type="button" onClick={() => setCode("")} className="btn-secondary px-4 py-2">Done</button>
         </div>
       ) : (
         <form onSubmit={generateCode} className="flex flex-wrap items-end gap-3">
-          <label className="space-y-1 text-sm text-zinc-300">
+          <label className="space-y-1 label">
             Current password
             <input
               type="password"
@@ -49,10 +49,10 @@ function RecoveryCodeSettings() {
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               required
-              className="block rounded-lg border border-white/10 bg-zinc-950 p-2 text-white"
+              className="input mt-1"
             />
           </label>
-          <button disabled={pending} className="rounded-lg border border-gold-500/30 p-2 text-sm text-gold-400 disabled:opacity-70">
+          <button disabled={pending} className="btn-secondary">
             {pending ? "Generating…" : "Generate recovery code"}
           </button>
         </form>
@@ -128,24 +128,19 @@ export default function Profile({ username, userProfile, onProfileUpdate, onLogo
   };
 
   return (
-    <div className="flex flex-col items-center justify-start w-full max-w-3xl p-10 mx-auto border backdrop-blur-xl bg-white/5 border-white/10 rounded-3xl animate-fade-in mt-4">
-      <h2 className="text-3xl font-serif text-white mb-2">Your Profile</h2>
-      <p className="text-zinc-400 font-light mb-8 text-sm">Account: <span className="text-gold-400 font-medium">{username}</span></p>
-      <p className="w-full -mt-4 mb-8 text-xs text-zinc-500 text-left">Your moods, check-in streak and favourite songs per mood are in the Mood Journal.</p>
+    <div className="w-full max-w-3xl mx-auto pb-10 animate-fade-in space-y-6">
+      <div><h1 className="page-title">Profile</h1>
+      <p className="page-subtitle">Signed in as <span className="text-white font-medium">{username}</span>. Your moods and streaks are in the Mood Journal.</p></div>
 
       {/* Languages Section */}
-      <div className="w-full mb-10 text-left">
-        <h3 className="text-gold-500 uppercase tracking-widest text-xs font-semibold mb-4">Edit Languages</h3>
-        <div className="flex flex-wrap gap-3">
+      <div className="card-pad">
+        <h2 className="section-title">Languages</h2><p className="meta mt-1 mb-4">Music recommendations favour these languages.</p>
+        <div className="flex flex-wrap gap-2">
           {LANGUAGES.map(lang => (
             <button
               key={lang}
               onClick={() => toggleSelection(lang, selectedLanguages, setSelectedLanguages)}
-              className={`px-5 py-2 rounded-full text-sm transition-all duration-300 border ${
-                selectedLanguages.includes(lang) 
-                  ? 'bg-gold-500 border-gold-500 text-black shadow-[0_0_15px_rgba(212,175,55,0.4)]' 
-                  : 'bg-transparent border-white/20 text-zinc-300 hover:border-white/50'
-              }`}
+              className={`chip ${selectedLanguages.includes(lang) ? 'chip-active' : ''}`}
             >
               {lang}
             </button>
@@ -154,14 +149,14 @@ export default function Profile({ username, userProfile, onProfileUpdate, onLogo
       </div>
 
       {/* Privacy Section */}
-      <div className="w-full mb-12 text-left">
-        <h3 className="text-gold-500 uppercase tracking-widest text-xs font-semibold mb-4">Privacy & Community</h3>
-        <div className="flex items-center justify-between p-4 border rounded-xl border-white/10 bg-black/20">
+      <div className="card-pad">
+        <h2 className="section-title mb-4">Privacy &amp; community</h2>
+        <div className="flex items-center justify-between gap-4">
           <div>
-            <p className="text-white font-medium mb-1">Make My Profile Public</p>
+            <p className="text-white font-medium mb-1">Make my profile public</p>
             <p className="text-xs text-zinc-400">Allow other users in Community to see your Liked Songs and Custom Playlists, and blend with you.</p>
             {onOpenCommunity && (
-              <button onClick={onOpenCommunity} className="mt-2 text-xs text-gold-400 hover:text-gold-300 underline underline-offset-2">
+              <button onClick={onOpenCommunity} className="mt-2 text-xs font-medium text-gold-400 hover:text-gold-300">
                 Open Community →
               </button>
             )}
@@ -178,18 +173,18 @@ export default function Profile({ username, userProfile, onProfileUpdate, onLogo
       </div>
 
       {/* AI DJ Voice Settings Section */}
-      <div className="w-full mb-12 text-left">
-        <h3 className="text-gold-500 uppercase tracking-widest text-xs font-semibold mb-4">AI DJ Voice Settings</h3>
-        <div className="p-6 border rounded-2xl border-white/10 bg-black/20 space-y-6">
+      <div className="card-pad">
+        <h2 className="section-title">AI DJ voice</h2><p className="meta mt-1 mb-4">How the DJ sounds when it explains your mix.</p>
+        <div className="space-y-6">
           <div>
-            <label className="block text-sm text-white font-medium mb-2">Select DJ Voice Accent</label>
+            <label className="label block mb-2">Voice</label>
             <select
               value={selectedVoiceUri}
               onChange={(e) => {
                 setSelectedVoiceUri(e.target.value);
                 localStorage.setItem(`echomood_voice_${username}`, e.target.value);
               }}
-              className="w-full bg-zinc-900 border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-gold-500/50"
+              className="input"
             >
               <option value="">System Default Voice</option>
               {voices.map((v) => (
@@ -203,7 +198,7 @@ export default function Profile({ username, userProfile, onProfileUpdate, onLogo
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div>
               <div className="flex justify-between text-sm mb-2">
-                <span className="text-white font-medium">Voice Pitch</span>
+                <span className="text-white font-medium">Pitch</span>
                 <span className="text-gold-400 font-mono">{pitch.toFixed(1)}x</span>
               </div>
               <input
@@ -223,7 +218,7 @@ export default function Profile({ username, userProfile, onProfileUpdate, onLogo
 
             <div>
               <div className="flex justify-between text-sm mb-2">
-                <span className="text-white font-medium">Voice Speed</span>
+                <span className="text-white font-medium">Speed</span>
                 <span className="text-gold-400 font-mono">{rate.toFixed(1)}x</span>
               </div>
               <input
@@ -254,9 +249,9 @@ export default function Profile({ username, userProfile, onProfileUpdate, onLogo
                 window.speechSynthesis.speak(utterance);
               }
             }}
-            className="px-4 py-2 border border-gold-500/20 text-gold-400 text-xs uppercase tracking-widest font-semibold rounded-full hover:bg-gold-500/10 transition-colors w-fit flex items-center gap-2"
+            className="btn-secondary"
           >
-            🔊 Test Voice Accent
+            🔊 Test voice
           </button>
         </div>
       </div>
@@ -268,18 +263,18 @@ export default function Profile({ username, userProfile, onProfileUpdate, onLogo
       <button 
         onClick={handleSave}
         disabled={isSaving}
-        className="w-full py-4 text-sm tracking-widest text-black transition-all duration-300 rounded-xl bg-gold-500 hover:bg-gold-400 disabled:opacity-70 uppercase font-semibold mb-4"
+        className="btn-primary w-full py-3"
       >
-        {isSaving ? "Saving..." : "Save Preferences"}
+        {isSaving ? "Saving…" : "Save changes"}
       </button>
 
       <RecoveryCodeSettings />
 
       <button
         onClick={onLogout}
-        className="w-full py-4 text-sm tracking-widest text-red-400 transition-all duration-300 rounded-xl border border-red-500/30 hover:bg-red-500/10 uppercase font-semibold md:hidden"
+        className="btn-danger w-full py-3 md:hidden"
       >
-        Logout
+        Log out
       </button>
     </div>
   );

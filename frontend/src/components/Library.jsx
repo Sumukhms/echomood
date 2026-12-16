@@ -191,7 +191,7 @@ export default function Library({ currentUser, onPlayTrack }) {
   };
 
   const renderTrackCard = (track, trackList, idx) => (
-    <div key={idx} className="group flex items-center p-3 bg-white/5 hover:bg-white/10 rounded-lg cursor-pointer transition-colors shadow-sm hover:shadow-[0_0_20px_rgba(234,179,8,0.15)]" onClick={() => onPlayTrack(track, trackList)}>
+    <div key={idx} className="group flex items-center p-3 rounded-xl bg-surface hover:bg-surface-2 cursor-pointer transition-colors" onClick={() => onPlayTrack(track, trackList)}>
       <div className="relative w-14 h-14 shrink-0">
         <img src={track.cover_url || '/logo.png'} alt="cover" className="w-full h-full object-cover rounded shadow-md bg-zinc-800" />
         <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center rounded transition-opacity">
@@ -199,7 +199,7 @@ export default function Library({ currentUser, onPlayTrack }) {
         </div>
       </div>
       <div className="ml-4 flex-1 overflow-hidden">
-        <p className="text-white font-medium text-sm truncate group-hover:text-gold-400 transition-colors">{track.track_name}</p>
+        <p className="text-white font-medium text-sm truncate">{track.track_name}</p>
         <p className="text-zinc-400 text-xs truncate mt-1">{track.artist_name}</p>
       </div>
     </div>
@@ -210,11 +210,11 @@ export default function Library({ currentUser, onPlayTrack }) {
     const coverImage = tracks.find(t => t.cover_url)?.cover_url;
 
     return (
-      <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-20 animate-fade-in">
+      <div className="w-full max-w-6xl mx-auto pb-10 animate-fade-in">
         <div className="flex items-center justify-between mb-8">
           <button 
             onClick={() => setActivePlaylist(null)}
-            className="text-zinc-400 hover:text-white flex items-center gap-2 text-sm uppercase tracking-widest transition-colors"
+            className="btn-ghost -ml-3"
           >
             <span>←</span> Back to Library
           </button>
@@ -235,20 +235,20 @@ export default function Library({ currentUser, onPlayTrack }) {
                   alert("Playlist link copied!");
                 }
               }}
-              className="text-gold-400 hover:text-gold-300 hover:bg-gold-500/10 px-3 py-2 rounded-full text-[10px] sm:text-xs uppercase tracking-widest transition-colors border border-gold-500/20 flex items-center gap-2"
+              className="btn-secondary px-3 py-2 text-xs"
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M16 6l-4-4-4 4M12 2v13"/></svg>
               Share
             </button>
             <button 
               onClick={() => handleTogglePin(_id)}
-              className="text-zinc-400 hover:text-white hover:bg-white/10 px-3 py-2 rounded-full text-[10px] sm:text-xs uppercase tracking-widest transition-colors border border-white/20 flex items-center gap-2"
+              className="btn-secondary px-3 py-2 text-xs"
             >
               {activePlaylist.is_pinned ? "📌 Unpin" : "📌 Pin"}
             </button>
             <button 
               onClick={() => handleDeletePlaylist(_id)}
-              className="text-red-400 hover:text-red-300 hover:bg-red-500/10 px-3 py-2 rounded-full text-[10px] sm:text-xs uppercase tracking-widest transition-colors border border-red-500/20"
+              className="btn-danger px-3 py-2 text-xs"
             >
               Delete
             </button>
@@ -264,7 +264,7 @@ export default function Library({ currentUser, onPlayTrack }) {
             )}
           </div>
           <div className="flex flex-col items-center md:items-start w-full">
-            <p className="text-xs uppercase tracking-widest text-white block mb-2 font-bold">Custom Playlist</p>
+            <p className="eyebrow mb-2">Custom Playlist</p>
             {isEditingName ? (
               <div className="flex flex-col sm:flex-row items-center gap-2 w-full max-w-lg">
                 <input
@@ -277,14 +277,14 @@ export default function Library({ currentUser, onPlayTrack }) {
                     if (e.key === 'Escape') setIsEditingName(false);
                   }}
                   autoFocus
-                  className="bg-white/10 text-white text-3xl md:text-5xl font-black rounded px-3 py-1 outline-none border border-gold-500 w-full text-center md:text-left"
+                  className="input text-3xl md:text-5xl font-bold py-1 text-center md:text-left"
                 />
-                <button onClick={handleRenamePlaylist} className="px-4 py-2 bg-gold-500 text-black font-bold rounded">Save</button>
+                <button onClick={handleRenamePlaylist} className="btn-primary">Save</button>
               </div>
             ) : (
               <div className="flex items-center justify-center md:justify-start gap-3 group/title w-full">
                 <h1 
-                  className="text-4xl sm:text-5xl md:text-7xl font-black text-white tracking-tighter mb-4 cursor-pointer hover:text-gold-400 transition-colors text-center md:text-left break-words max-w-full"
+                  className="text-4xl sm:text-5xl md:text-6xl font-extrabold text-white tracking-tight mb-3 cursor-pointer text-center md:text-left break-words max-w-full"
                   onDoubleClick={() => {
                     setEditedName(name);
                     setIsEditingName(true);
@@ -304,7 +304,7 @@ export default function Library({ currentUser, onPlayTrack }) {
                 </button>
               </div>
             )}
-            <p className="text-zinc-500 text-xs mt-2 font-bold tracking-widest uppercase">
+            <p className="meta mt-1">
               {tracks.length} songs
             </p>
           </div>
@@ -314,14 +314,14 @@ export default function Library({ currentUser, onPlayTrack }) {
           <div className="mb-10 flex flex-wrap gap-4 items-center justify-center md:justify-start">
             <button 
               onClick={() => onPlayTrack(tracks[0], tracks)}
-              className="w-14 h-14 sm:w-16 sm:h-16 flex-shrink-0 flex items-center justify-center rounded-full bg-gold-500 text-black hover:scale-105 transition-all shadow-[0_0_20px_rgba(234,179,8,0.3)] hover:shadow-[0_0_30px_rgba(234,179,8,0.5)]"
+              className="w-14 h-14 flex-shrink-0 flex items-center justify-center rounded-full bg-gold-500 text-black hover:bg-gold-400 hover:scale-105 transition"
             >
               <span className="text-xl sm:text-2xl ml-1">▶</span>
             </button>
             <button
               onClick={handleGenerateRadio}
               disabled={isGeneratingRadio}
-              className="px-4 py-3 sm:px-6 sm:py-3 rounded-full bg-white/10 text-white hover:bg-white/20 transition-all text-xs sm:text-sm font-medium tracking-wide border border-white/10 disabled:opacity-50 flex items-center gap-2"
+              className="btn-secondary"
             >
               {isGeneratingRadio ? "📻 Generating..." : "📻 Start Smart Radio"}
             </button>
@@ -355,14 +355,14 @@ export default function Library({ currentUser, onPlayTrack }) {
                 
                 <div className="flex-grow flex-shrink min-w-0 flex items-center justify-between">
                   <div className="flex-1 min-w-0">
-                    <p className="text-white font-medium group-hover:text-gold-400 transition-colors line-clamp-1">{track.track_name}</p>
+                    <p className="text-white font-medium line-clamp-1">{track.track_name}</p>
                     <p className="text-zinc-400 text-sm line-clamp-1">{track.artist_name}</p>
                   </div>
                   
                   <div className="flex items-center gap-3">
                     {track.mood && (
                       <div className="hidden md:block">
-                        <span className="text-[10px] tracking-widest uppercase px-2 py-1 rounded-full border border-white/20 text-zinc-300">
+                        <span className="tag">
                           {track.mood}
                         </span>
                       </div>
@@ -403,20 +403,20 @@ export default function Library({ currentUser, onPlayTrack }) {
   return (
     <div className="w-full max-w-6xl mx-auto pb-10 animate-fade-in">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-        <h1 className="text-3xl font-bold text-white">Your Library</h1>
+        <h1 className="page-title">Your Library</h1>
         
-        <form onSubmit={handleCreatePlaylist} className="flex items-center gap-2 bg-white/5 p-1 rounded-full border border-white/10 focus-within:border-gold-500/50 transition-colors">
+        <form onSubmit={handleCreatePlaylist} className="flex items-center gap-2">
           <input
             type="text"
             value={newPlaylistName}
             onChange={(e) => setNewPlaylistName(e.target.value)}
-            placeholder="New Playlist Name..."
-            className="bg-transparent text-sm text-white px-4 py-2 outline-none w-48 placeholder-zinc-500"
+            placeholder="New playlist name"
+            className="input py-2 w-48 sm:w-56"
           />
           <button 
             type="submit" 
             disabled={isCreating || !newPlaylistName.trim()}
-            className="bg-gold-500 text-black px-4 py-2 rounded-full text-sm font-medium tracking-wide disabled:opacity-50 hover:bg-gold-400 transition-colors"
+            className="btn-primary px-4 py-2"
           >
             Create
           </button>
@@ -464,12 +464,9 @@ export default function Library({ currentUser, onPlayTrack }) {
         <div>
           {tab === 'liked' && (
           <section>
-            <div className="flex items-center gap-4 mb-6 px-1">
-              <div className="w-12 h-12 bg-gradient-to-br from-indigo-500 to-purple-500 rounded-xl flex items-center justify-center shadow-lg">
-                <span className="text-2xl">❤️</span>
-              </div>
-              <h2 className="text-3xl font-serif text-white">Liked Songs</h2>
-              <span className="text-zinc-500 ml-2">{favorites.length} tracks</span>
+            <div className="flex items-baseline gap-3 mb-4 px-1">
+              <h2 className="section-title">Liked songs</h2>
+              <span className="meta">{favorites.length} songs</span>
             </div>
             
             {favorites.length === 0 ? (
@@ -496,11 +493,11 @@ export default function Library({ currentUser, onPlayTrack }) {
                     <div 
                       key={pl._id} 
                       onClick={() => setActivePlaylist(pl)}
-                      className="bg-white/5 border border-white/10 rounded-2xl p-4 sm:p-6 hover:border-white/20 transition-all cursor-pointer hover:scale-105 group"
+                      className="card p-4 sm:p-5 hover:bg-surface-2 transition-colors cursor-pointer group"
                     >
                       <div className="flex justify-between items-start mb-2 sm:mb-4">
                         <div className="min-w-0">
-                          <h3 className="text-sm sm:text-xl font-medium text-white mb-1 group-hover:text-gold-400 transition-colors truncate">{pl.name}</h3>
+                          <h3 className="text-sm sm:text-lg font-semibold text-white mb-1 truncate">{pl.name}</h3>
                           <p className="text-xs sm:text-sm text-zinc-400">{pl.tracks.length} tracks</p>
                         </div>
                         <button 
@@ -508,7 +505,7 @@ export default function Library({ currentUser, onPlayTrack }) {
                             e.stopPropagation();
                             if (pl.tracks.length > 0) onPlayTrack(pl.tracks[0], pl.tracks);
                           }}
-                          className="w-7 h-7 sm:w-10 sm:h-10 rounded-full bg-gold-500 text-black flex items-center justify-center hover:scale-110 transition-transform opacity-0 group-hover:opacity-100 shadow-lg shrink-0"
+                          className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-gold-500 text-black flex items-center justify-center hover:scale-105 transition sm:opacity-0 group-hover:opacity-100 shadow-lg shrink-0"
                         >
                           <span className="ml-0.5 sm:ml-1 text-xs sm:text-base">▶</span>
                         </button>

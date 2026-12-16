@@ -241,7 +241,7 @@ export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDete
     const coverImage = tracks.find((t) => t.cover_url)?.cover_url;
     return (
       <div className="w-full max-w-6xl mx-auto pb-10 animate-fade-in">
-        <button onClick={() => setActivePlaylist(null)} className="text-zinc-400 hover:text-white flex items-center gap-2 mb-6 text-sm transition-colors">
+        <button onClick={() => setActivePlaylist(null)} className="btn-ghost -ml-3 mb-4">
           <span>←</span> Back
         </button>
 
@@ -252,8 +252,8 @@ export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDete
               : <div className="w-full h-full" style={{ background: getVibeGradient(activePlaylist.mood) }} />}
           </div>
           <div className="min-w-0">
-            <p className="text-xs uppercase tracking-widest text-zinc-300 mb-2 font-bold">{isAi ? "Your AI mix" : "Playlist"}</p>
-            <h1 className="text-3xl sm:text-5xl lg:text-6xl font-black text-white tracking-tight mb-3 break-words">{name}</h1>
+            <p className="eyebrow mb-2">{isAi ? "Your AI mix" : "Playlist"}</p>
+            <h1 className="text-3xl sm:text-5xl lg:text-6xl font-extrabold text-white tracking-tight mb-3 break-words">{name}</h1>
             <p className="text-zinc-400 text-sm">{description}</p>
             <p className="text-zinc-500 text-xs mt-2">{tracks.length} songs</p>
           </div>
@@ -262,23 +262,23 @@ export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDete
         <div className="mb-6 flex gap-3 items-center justify-center md:justify-start flex-wrap">
           <button
             onClick={() => onPlayTrack(tracks[0], tracks, isAi ? { isEndless: true, seedMood: activePlaylist.mood } : {})}
-            className="w-14 h-14 flex items-center justify-center rounded-full bg-gold-500 text-black hover:scale-105 transition-transform shadow-lg"
+            className="w-14 h-14 flex items-center justify-center rounded-full bg-gold-500 text-black hover:bg-gold-400 hover:scale-105 transition shadow-lg"
             title={isAi ? "Play (keeps going with similar songs)" : "Play"}
           >
             <span className="text-xl ml-1">▶</span>
           </button>
           {activePlaylist.isSaved ? (
-            <span className="px-5 py-2.5 rounded-full bg-emerald-500/15 text-emerald-400 text-sm border border-emerald-500/30">✓ Saved to Library</span>
+            <span className="btn border border-emerald-500/30 bg-emerald-500/10 text-emerald-400 px-5 py-2.5 cursor-default">✓ Saved to Library</span>
           ) : (
             <button
               onClick={() => handleSave(activePlaylist)}
               disabled={savingName === name}
-              className="px-5 py-2.5 rounded-full border border-white/20 text-white hover:border-white text-sm transition-colors disabled:opacity-50"
+              className="btn-secondary"
             >
               {savingName === name ? "Saving…" : "Save to Library"}
             </button>
           )}
-          <button onClick={() => sharePlaylist(activePlaylist)} className="p-2.5 rounded-full text-zinc-400 hover:text-white" title="Share">
+          <button onClick={() => sharePlaylist(activePlaylist)} className="btn-icon" title="Share">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M16 6l-4-4-4 4M12 2v13" /></svg>
           </button>
         </div>
@@ -293,7 +293,7 @@ export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDete
     <div className="w-full max-w-6xl mx-auto pb-10 animate-fade-in space-y-10">
       {/* Greeting + AI DJ */}
       <section>
-        <h1 className="text-3xl sm:text-4xl font-bold text-white mb-1">
+        <h1 className="page-title sm:text-4xl mb-1">
           {greeting}{username ? `, ${username}` : ""}
         </h1>
         <p className="text-sm text-zinc-400 mb-5">Tell the DJ how you feel, or tap a vibe. Music starts right away.</p>
@@ -305,11 +305,7 @@ export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDete
               key={id}
               onClick={() => onStartMoodRadio?.(id)}
               disabled={!!radioLoadingMood}
-              className={`shrink-0 flex items-center gap-1.5 px-4 py-2 rounded-full text-sm border transition-all disabled:cursor-wait ${
-                radioLoadingMood === id
-                  ? "bg-gold-500 text-black border-gold-500"
-                  : "bg-white/5 text-zinc-200 border-white/10 hover:bg-white/10 hover:border-white/25"
-              }`}
+              className={`chip shrink-0 disabled:cursor-wait ${radioLoadingMood === id ? "chip-active" : ""}`}
               title={`Play endless ${label.toLowerCase()} radio`}
             >
               <span>{emoji}</span>
@@ -321,7 +317,7 @@ export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDete
         {/* Tune what's playing: nudges the current mix instead of a separate DJ page */}
         {nowMood && onTuneMix && (
           <div className="mt-4 flex flex-wrap items-center gap-2 animate-fade-in">
-            <span className="text-xs text-zinc-400 mr-1">
+            <span className="meta text-zinc-400 mr-1">
               Playing a <span className="text-white capitalize">{nowMood}</span> mix · tune it:
             </span>
             {TUNE_OPTIONS.map(({ id, label, icon }) => (
@@ -330,7 +326,7 @@ export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDete
                 onClick={() => onTuneMix(id)}
                 disabled={tuneLoading || !tuneTargets?.[id] || tuneTargets[id] === nowMood}
                 title={tuneTargets?.[id] && tuneTargets[id] !== nowMood ? `Switch to a ${tuneTargets[id]} mix` : "Already as far as it goes"}
-                className="px-3 py-1.5 rounded-full text-xs border border-white/15 text-zinc-200 hover:border-white/40 hover:bg-white/5 disabled:opacity-50 disabled:cursor-wait"
+                className="chip px-3 py-1 text-xs disabled:cursor-not-allowed"
               >
                 {icon} {label}
               </button>
@@ -349,21 +345,21 @@ export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDete
           <div className="absolute inset-0 bg-black/55" />
           <div className="relative flex flex-col sm:flex-row sm:items-center gap-4">
             <div className="flex-1 min-w-0">
-              <p className="text-[11px] uppercase tracking-widest text-white/70 font-bold mb-1">Playing your {aiMix.mood} mix</p>
+              <p className="text-xs font-semibold text-white/75 mb-1">Playing your {aiMix.mood} mix</p>
               <h2 className="text-2xl font-bold text-white truncate">{aiMix.name}</h2>
               <p className="text-sm text-white/80 mt-1 line-clamp-2">{aiMix.description}</p>
             </div>
             <div className="flex gap-2 shrink-0">
-              <button onClick={() => setActivePlaylist(aiMix)} className="px-4 py-2 rounded-full bg-white text-black text-sm font-semibold hover:scale-105 transition-transform">
+              <button onClick={() => setActivePlaylist(aiMix)} className="btn bg-white text-black px-4 py-2 hover:bg-zinc-200">
                 View songs
               </button>
               {aiMix.isSaved ? (
-                <span className="px-4 py-2 rounded-full bg-white/10 text-white text-sm">✓ Saved</span>
+                <span className="btn bg-white/10 text-white px-4 py-2 cursor-default">✓ Saved</span>
               ) : (
                 <button
                   onClick={() => handleSave(aiMix)}
                   disabled={savingName === aiMix.name}
-                  className="px-4 py-2 rounded-full border border-white/40 text-white text-sm hover:border-white disabled:opacity-50"
+                  className="btn border border-white/40 text-white px-4 py-2 hover:border-white hover:bg-white/10"
                 >
                   {savingName === aiMix.name ? "Saving…" : "Save"}
                 </button>
@@ -392,11 +388,11 @@ export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDete
 
       {/* Your vibe lately — built from the moods the AI has detected for you */}
       {vibeStats && (
-        <section className="rounded-2xl border border-white/10 bg-white/[0.04] p-5 sm:p-6 flex flex-col md:flex-row gap-6 md:items-center">
+        <section className="card-pad flex flex-col md:flex-row gap-6 md:items-center">
           <div className="flex items-center gap-4 md:w-1/3">
             <div className="w-16 h-16 rounded-xl shrink-0 shadow-lg" style={{ background: getVibeGradient(vibeStats.dominantMood) }} />
             <div className="min-w-0">
-              <p className="text-[11px] uppercase tracking-widest text-zinc-500 font-bold">Your vibe lately</p>
+              <p className="eyebrow">Your vibe lately</p>
               <p className="text-2xl font-bold text-white capitalize">{vibeStats.dominantMood}</p>
               <p className="text-xs text-zinc-500">from your last {vibeStats.total} mood checks</p>
             </div>
@@ -416,7 +412,7 @@ export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDete
           <button
             onClick={() => onStartMoodRadio?.(vibeStats.dominantMood)}
             disabled={!!radioLoadingMood}
-            className="shrink-0 px-5 py-2.5 rounded-full bg-gold-500 text-black text-sm font-semibold hover:bg-gold-400 disabled:opacity-60"
+            className="btn-primary shrink-0"
           >
             {radioLoadingMood === vibeStats.dominantMood ? "Starting…" : "▶ Play my vibe radio"}
           </button>
@@ -450,7 +446,7 @@ export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDete
                         {track.artist_image_url ? (
                           <img src={track.artist_image_url} alt="" className="w-full h-full object-cover" />
                         ) : (
-                          <div className="w-full h-full bg-gradient-to-br from-indigo-500 via-purple-500 to-pink-500 flex items-center justify-center text-4xl text-white/70 font-bold">
+                          <div className="w-full h-full bg-surface-3 flex items-center justify-center text-4xl text-zinc-400 font-bold">
                             {track.artist_name?.charAt(0)}
                           </div>
                         )}

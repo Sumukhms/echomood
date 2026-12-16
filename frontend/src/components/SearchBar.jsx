@@ -48,12 +48,12 @@ export default function SearchBar({ onSearchResults, onClear }) {
   };
 
   return (
-    <div className="w-full mb-12">
-      <div className="relative max-w-2xl mx-auto">
+    <div className="w-full">
+      <div className="relative max-w-2xl">
         <div className="relative flex items-center">
           {/* Search Icon */}
           <svg
-            className="absolute left-4 w-5 h-5 text-gold-400 pointer-events-none"
+            className="absolute left-4 w-5 h-5 text-zinc-400 pointer-events-none"
             fill="none"
             stroke="currentColor"
             viewBox="0 0 24 24"
@@ -72,14 +72,14 @@ export default function SearchBar({ onSearchResults, onClear }) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search by track name, artist, mood, or category..."
-            className="w-full pl-12 pr-12 py-4 text-white bg-black/40 border border-white/20 rounded-full focus:outline-none focus:border-gold-500 transition placeholder-zinc-500"
+            className="input rounded-full pl-12 pr-12 py-3.5 text-base"
           />
 
           {/* Clear Button */}
           {query && (
             <button
               onClick={handleClear}
-              className="absolute right-4 text-zinc-400 hover:text-gold-400 transition"
+              className="absolute right-4 text-zinc-400 hover:text-white transition"
               title="Clear search"
             >
               ✕
@@ -89,7 +89,7 @@ export default function SearchBar({ onSearchResults, onClear }) {
 
         {/* Loading indicator */}
         {isSearching && (
-          <div className="absolute top-full left-0 right-0 mt-2 text-center text-xs text-zinc-400">
+          <div className="mt-2 meta">
             Searching...
           </div>
         )}

@@ -841,7 +841,7 @@ export default function GlobalPlayer({
 
 
   return (
-    <div className={`fixed z-50 transition-all duration-500 ease-in-out ${isFullScreen ? 'inset-0 bg-black/95 backdrop-blur-3xl' : 'bottom-16 md:bottom-0 left-0 right-0 border-t border-white/10 bg-black/85 backdrop-blur-2xl'}`}>
+    <div className={`fixed z-50 transition-all duration-500 ease-in-out ${isFullScreen ? 'inset-0 bg-black/95 ' : 'bottom-16 md:bottom-0 left-0 right-0 border-t border-white/10 bg-black/85 '}`}>
       {/* Background Canvas Visualizer */}
       <canvas 
         ref={canvasRef} 
@@ -864,9 +864,7 @@ export default function GlobalPlayer({
 
       {/* Lyrics Drawer (Only visible when not fullscreen, or overlaid in fullscreen) */}
       <div 
-        className={`absolute bottom-full left-0 right-0 bg-black/90 backdrop-blur-3xl border-t border-white/10 transition-all duration-500 overflow-hidden ${
-          showLyrics && !isFullScreen ? "max-h-[60vh] opacity-100" : "max-h-0 opacity-0 border-t-transparent"
-        }`}
+        className={`absolute bottom-full left-0 right-0 bg-black/90 border-t border-white/10 transition-all duration-500 overflow-hidden ${ showLyrics && !isFullScreen ? "max-h-[60vh] opacity-100" : "max-h-0 opacity-0 border-t-transparent" }`}
       >
         {showLyrics && !isFullScreen && currentTrack && (
           <div className="max-w-5xl mx-auto py-2 h-[60vh]">
@@ -877,16 +875,14 @@ export default function GlobalPlayer({
 
       {/* EQ Drawer */}
       <div 
-        className={`absolute bottom-full left-0 right-0 bg-black/95 backdrop-blur-3xl border-t border-white/10 transition-all duration-500 overflow-hidden ${
-          showEQ ? "max-h-[40vh] opacity-100" : "max-h-0 opacity-0 border-t-transparent"
-        }`}
+        className={`absolute bottom-full left-0 right-0 bg-black/95 border-t border-white/10 transition-all duration-500 overflow-hidden ${ showEQ ? "max-h-[40vh] opacity-100" : "max-h-0 opacity-0 border-t-transparent" }`}
       >
         <div className="max-w-xl mx-auto py-6 px-4">
           <div className="flex justify-between items-center mb-6">
-            <h3 className="text-white font-medium text-sm uppercase tracking-widest">Equalizer</h3>
+            <h3 className="text-white font-medium text-sm">Equalizer</h3>
             <div className="flex gap-2">
               {['flat', 'bass', 'vocal', 'acoustic'].map(p => (
-                <button key={p} onClick={() => setEqPreset(p)} className="text-[10px] text-zinc-400 hover:text-white uppercase px-2 py-1 border border-zinc-700 rounded">{p}</button>
+                <button key={p} onClick={() => setEqPreset(p)} className="chip px-3 py-1 text-xs capitalize">{p}</button>
               ))}
             </div>
           </div>
@@ -899,7 +895,7 @@ export default function GlobalPlayer({
                   className="h-24 w-1 accent-gold-500 appearance-none bg-zinc-800 rounded-full vertical-range"
                   style={{ writingMode: 'vertical-lr', direction: 'rtl' }}
                 />
-                <span className="text-[9px] text-zinc-500">{freq > 1000 ? `${freq/1000}k` : freq}</span>
+                <span className="text-[11px] text-zinc-500">{freq > 1000 ? `${freq/1000}k` : freq}</span>
               </div>
             ))}
           </div>
@@ -956,7 +952,7 @@ export default function GlobalPlayer({
       {/* AI DJ note: why this mix is playing */}
       {djNote && !isFullScreen && (
         <div className="max-w-6xl mx-auto px-4 pt-2 flex items-center gap-2 text-xs animate-fade-in">
-          <span className="shrink-0 px-2 py-0.5 rounded-full bg-gold-500/15 text-gold-400 font-semibold uppercase tracking-wider text-[10px]">
+          <span className="shrink-0 px-2 py-0.5 rounded-full bg-gold-500/15 text-gold-400 font-semibold text-[11px]">
             AI DJ{djNote.mood ? ` · ${djNote.mood}` : ""}
           </span>
           <p className="flex-1 min-w-0 truncate text-zinc-300" title={djNote.text}>{djNote.text}</p>
@@ -1084,7 +1080,7 @@ export default function GlobalPlayer({
                 </button>
                 {showPlaylistMenu && (
                   <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-48 bg-zinc-900 border border-white/10 rounded-xl shadow-2xl py-2 z-50 animate-fade-in">
-                    <p className="px-3 py-1 text-[10px] uppercase tracking-widest text-zinc-500">Add to Playlist</p>
+                    <p className="px-3 py-1 text-[11px] text-zinc-500">Add to Playlist</p>
                     {playlists.length === 0 ? (
                       <p className="px-3 py-2 text-xs text-zinc-500 italic">No playlists found</p>
                     ) : (
@@ -1133,9 +1129,7 @@ export default function GlobalPlayer({
               {/* EQ Toggle */}
               <button
                 onClick={() => setShowEQ(!showEQ)}
-                className={`p-2 rounded-full transition-all ${
-                  showEQ ? "bg-white text-black shadow-[0_0_15px_rgba(255,255,255,0.4)]" : "text-zinc-400 hover:text-white hover:bg-white/10"
-                }`}
+                className={`p-2 rounded-full transition-all ${ showEQ ? "bg-white text-black " : "text-zinc-400 hover:text-white hover:bg-white/10" }`}
                 title="Equalizer"
               >
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -1146,9 +1140,7 @@ export default function GlobalPlayer({
               {/* Lyrics Toggle */}
               <button
                 onClick={() => setShowLyrics(!showLyrics)}
-                className={`text-xs uppercase tracking-widest px-4 py-2 rounded-full transition-all ${
-                  showLyrics ? "bg-gold-500 text-black font-semibold" : "border border-zinc-700 text-zinc-400 hover:text-white"
-                }`}
+                className={`text-xs px-4 py-2 rounded-full transition-all ${ showLyrics ? "bg-gold-500 text-black font-semibold" : "border border-zinc-700 text-zinc-400 hover:text-white" }`}
               >
                 Lyrics
               </button>
@@ -1161,11 +1153,11 @@ export default function GlobalPlayer({
                   title={sleepTimer !== null ? `Sleep in ${sleepTimer}m` : "Sleep Timer"}
                 >
                   🌙
-                  {sleepTimer !== null && <span className="absolute -top-1 -right-2 text-[9px] bg-gold-500 text-black px-1 rounded-full font-bold">{sleepTimer}m</span>}
+                  {sleepTimer !== null && <span className="absolute -top-1 -right-2 text-[11px] bg-gold-500 text-black px-1 rounded-full font-bold">{sleepTimer}m</span>}
                 </button>
                 {showSleepMenu && (
                   <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-32 bg-zinc-900 border border-white/10 rounded-xl shadow-2xl py-2 z-50 animate-fade-in flex flex-col">
-                    <p className="px-3 py-1 text-[10px] uppercase tracking-widest text-zinc-500">Sleep Timer</p>
+                    <p className="px-3 py-1 text-[11px] text-zinc-500">Sleep Timer</p>
                     {[15, 30, 60].map(mins => (
                       <button 
                         key={mins}
@@ -1213,8 +1205,8 @@ export default function GlobalPlayer({
                 />
                 <div className="min-w-0">
                   <p className="text-xs text-white font-medium truncate">{currentTrack ? currentTrack.track_name : "No track playing"}</p>
-                  <p className="text-[10px] text-zinc-400 truncate mt-0.5">{currentTrack?.artist_name}</p>
-                  {isLoadingYoutube ? <span className="block text-[10px] text-zinc-500">Finding full song…</span> : unavailableNote && playbackSource === "unavailable" ? <span className="block text-[10px] text-gold-400">{unavailableNote}</span> : null}
+                  <p className="text-[11px] text-zinc-400 truncate mt-0.5">{currentTrack?.artist_name}</p>
+                  {isLoadingYoutube ? <span className="block text-[11px] text-zinc-500">Finding full song…</span> : unavailableNote && playbackSource === "unavailable" ? <span className="block text-[11px] text-gold-400">{unavailableNote}</span> : null}
                 </div>
               </div>
 
@@ -1258,12 +1250,12 @@ export default function GlobalPlayer({
                   onClick={() => setIsFullScreen(true)}
                 />
                 <div className="min-w-0 flex-1">
-                  <p className="text-[9px] tracking-[0.2em] uppercase text-zinc-500 mb-0.5">Now Playing</p>
+                  <p className="text-[11px] text-zinc-500 mb-0.5">Now Playing</p>
                   {currentTrack ? (
                     <>
                       <p className="text-sm text-white truncate font-medium">{currentTrack.track_name}</p>
                       <p className="text-xs text-zinc-400 truncate">{currentTrack.artist_name}</p>
-                  {isLoadingYoutube ? <span className="block text-[10px] text-zinc-500">Finding full song…</span> : unavailableNote && playbackSource === "unavailable" ? <span className="block text-[10px] text-gold-400">{unavailableNote}</span> : null}
+                  {isLoadingYoutube ? <span className="block text-[11px] text-zinc-500">Finding full song…</span> : unavailableNote && playbackSource === "unavailable" ? <span className="block text-[11px] text-gold-400">{unavailableNote}</span> : null}
                     </>
                   ) : (
                     <p className="text-sm text-zinc-500">No track playing</p>
@@ -1333,7 +1325,7 @@ export default function GlobalPlayer({
 
                 {/* Scrubber slider */}
                 <div className="w-full flex items-center gap-3">
-                  <span className="text-[10px] text-zinc-500 w-8 text-right shrink-0">{formatTime(currentTime)}</span>
+                  <span className="text-[11px] text-zinc-500 w-8 text-right shrink-0">{formatTime(currentTime)}</span>
                   <input
                     type="range"
                     min={0}
@@ -1344,7 +1336,7 @@ export default function GlobalPlayer({
                     disabled={!currentTrack || (audioError && !isExternal)}
                     className="w-full h-1 bg-zinc-800 rounded-lg appearance-none cursor-pointer accent-gold-500"
                   />
-                  <span className="text-[10px] text-zinc-500 w-8 shrink-0">{formatTime(duration)}</span>
+                  <span className="text-[11px] text-zinc-500 w-8 shrink-0">{formatTime(duration)}</span>
                 </div>
               </div>
 
@@ -1361,7 +1353,7 @@ export default function GlobalPlayer({
                   </button>
                   {showPlaylistMenu && (
                     <div className="absolute bottom-full right-0 mb-2 w-48 bg-zinc-900 border border-white/10 rounded-xl shadow-2xl py-2 z-50 animate-fade-in">
-                      <p className="px-3 py-1 text-[10px] uppercase tracking-widest text-zinc-500">Add to Playlist</p>
+                      <p className="px-3 py-1 text-[11px] text-zinc-500">Add to Playlist</p>
                       {playlists.length === 0 ? (
                         <p className="px-3 py-2 text-xs text-zinc-500 italic">No playlists found</p>
                       ) : (
@@ -1382,9 +1374,7 @@ export default function GlobalPlayer({
                 {/* Lyrics toggle */}
                 <button
                   onClick={() => setShowLyrics(!showLyrics)}
-                  className={`text-[10px] uppercase tracking-wider px-3 py-1.5 rounded-full transition-all ${
-                    showLyrics ? "bg-gold-500 text-black font-semibold" : "border border-zinc-700 text-zinc-400 hover:text-white"
-                  }`}
+                  className={`text-[11px] px-3 py-1.5 rounded-full transition-all ${ showLyrics ? "bg-gold-500 text-black font-semibold" : "border border-zinc-700 text-zinc-400 hover:text-white" }`}
                 >
                   Lyrics
                 </button>
@@ -1397,11 +1387,11 @@ export default function GlobalPlayer({
                     title={sleepTimer !== null ? `Sleep in ${sleepTimer}m` : "Sleep Timer"}
                   >
                     🌙
-                    {sleepTimer !== null && <span className="absolute -top-1 -right-2 text-[9px] bg-gold-500 text-black px-1 rounded-full font-bold">{sleepTimer}m</span>}
+                    {sleepTimer !== null && <span className="absolute -top-1 -right-2 text-[11px] bg-gold-500 text-black px-1 rounded-full font-bold">{sleepTimer}m</span>}
                   </button>
                   {showSleepMenu && (
                     <div className="absolute bottom-full right-0 mb-2 w-32 bg-zinc-900 border border-white/10 rounded-xl shadow-2xl py-2 z-50 animate-fade-in flex flex-col">
-                      <p className="px-3 py-1 text-[10px] uppercase tracking-widest text-zinc-500">Sleep Timer</p>
+                      <p className="px-3 py-1 text-[11px] text-zinc-500">Sleep Timer</p>
                       {[15, 30, 60].map(mins => (
                         <button 
                           key={mins}
@@ -1425,7 +1415,7 @@ export default function GlobalPlayer({
 
                 {/* Volume slider */}
                 <div className="flex items-center gap-2 w-24">
-                  <span className="text-[10px] text-zinc-500">{isMuted || volume === 0 ? "🔇" : "🔈"}</span>
+                  <span className="text-[11px] text-zinc-500">{isMuted || volume === 0 ? "🔇" : "🔈"}</span>
                   <input
                     type="range"
                     min="0"
@@ -1453,9 +1443,9 @@ export default function GlobalPlayer({
       </div>
         {/* Up Next Queue Panel */}
       {showQueue && (
-        <div className="absolute bottom-24 right-4 md:right-8 w-80 max-w-[calc(100vw-2rem)] max-h-[60vh] overflow-y-auto bg-zinc-950/95 backdrop-blur-3xl border border-white/10 rounded-2xl shadow-2xl p-4 z-50 animate-fade-in custom-scrollbar">
+        <div className="absolute bottom-24 right-4 md:right-8 w-80 max-w-[calc(100vw-2rem)] max-h-[60vh] overflow-y-auto bg-zinc-950/95 border border-white/10 rounded-2xl shadow-2xl p-4 z-50 animate-fade-in custom-scrollbar">
           <div className="flex items-center justify-between mb-4 pb-2 border-b border-white/10">
-            <h3 className="text-white font-bold text-lg font-serif">Up Next</h3>
+            <h3 className="text-white font-bold text-lg">Up Next</h3>
             <button onClick={() => setShowQueue(false)} className="text-zinc-400 hover:text-white">✕</button>
           </div>
           <div className="flex flex-col gap-2">
@@ -1465,9 +1455,7 @@ export default function GlobalPlayer({
                 <div 
                   key={idx}
                   onClick={() => playTrackAtIndex && playTrackAtIndex(idx)}
-                  className={`flex items-center justify-between p-2 rounded-xl group transition-colors cursor-pointer ${
-                    isActive ? 'bg-gold-500/10 border border-gold-500/30' : 'hover:bg-white/5 border border-transparent'
-                  }`}
+                  className={`flex items-center justify-between p-2 rounded-xl group transition-colors cursor-pointer ${ isActive ? 'bg-gold-500/10 border border-gold-500/30' : 'hover:bg-white/5 border border-transparent' }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="relative w-10 h-10 rounded-md overflow-hidden shrink-0">
@@ -1507,9 +1495,9 @@ export default function GlobalPlayer({
 
       {/* EQ Panel */}
       {showEQ && (
-        <div className="absolute bottom-24 right-4 md:right-32 w-80 max-w-[calc(100vw-2rem)] bg-zinc-950/95 backdrop-blur-3xl border border-white/10 rounded-2xl shadow-2xl p-6 z-50 animate-fade-in">
+        <div className="absolute bottom-24 right-4 md:right-32 w-80 max-w-[calc(100vw-2rem)] bg-zinc-950/95 border border-white/10 rounded-2xl shadow-2xl p-6 z-50 animate-fade-in">
           <div className="flex items-center justify-between mb-6 pb-2 border-b border-white/10">
-            <h3 className="text-white font-bold text-lg font-serif">Equalizer</h3>
+            <h3 className="text-white font-bold text-lg">Equalizer</h3>
             <button onClick={() => setShowEQ(false)} className="text-zinc-400 hover:text-white">✕</button>
           </div>
           
@@ -1535,7 +1523,7 @@ export default function GlobalPlayer({
                     className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-32 h-1 bg-transparent appearance-none cursor-pointer -rotate-90 origin-center [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:shadow-lg"
                   />
                 </div>
-                <span className="text-[10px] text-zinc-500 font-medium">
+                <span className="text-[11px] text-zinc-500 font-medium">
                   {freq >= 1000 ? `${(freq/1000).toFixed(1)}k` : freq}
                 </span>
               </div>

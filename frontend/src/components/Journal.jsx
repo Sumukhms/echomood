@@ -113,7 +113,7 @@ export default function Journal({ username, onPlayTrack, onStartMoodRadio, radio
   if (!stats) {
     return (
       <div className="w-full max-w-4xl mx-auto pb-10 animate-fade-in">
-        <h1 className="text-3xl font-bold text-white mb-2">Mood Journal</h1>
+        <h1 className="page-title mb-2">Mood Journal</h1>
         <div className="mt-6 rounded-2xl border border-dashed border-white/15 p-10 text-center">
           <p className="text-4xl mb-3">📓</p>
           <h2 className="text-lg font-semibold text-white">Your journal is empty</h2>
@@ -129,7 +129,7 @@ export default function Journal({ username, onPlayTrack, onStartMoodRadio, radio
   return (
     <div className="w-full max-w-4xl mx-auto pb-10 animate-fade-in space-y-8">
       <div>
-        <h1 className="text-3xl font-bold text-white">Mood Journal</h1>
+        <h1 className="page-title">Mood Journal</h1>
         <p className="text-sm text-zinc-400 mt-1">How you've been feeling, and the music that went with it.</p>
       </div>
 
@@ -140,15 +140,15 @@ export default function Journal({ username, onPlayTrack, onStartMoodRadio, radio
           { label: "Most often", value: `${moodEmoji(stats.top)} ${moodLabel(stats.top)}` },
           { label: "Day streak", value: stats.streak ? `🔥 ${stats.streak}` : "0" },
         ].map(({ label, value }) => (
-          <div key={label} className="rounded-xl bg-white/[0.05] border border-white/10 p-4">
-            <p className="text-[11px] uppercase tracking-widest text-zinc-500">{label}</p>
+          <div key={label} className="card p-4">
+            <p className="eyebrow">{label}</p>
             <p className="text-xl sm:text-2xl font-bold text-white mt-1 truncate">{value}</p>
           </div>
         ))}
       </section>
 
       {/* Mood mix — tap a mood to see your liked songs for it */}
-      <section className="rounded-2xl bg-white/[0.04] border border-white/10 p-5">
+      <section className="card-pad">
         <h2 className="text-sm font-semibold text-white mb-3">Your mood mix</h2>
         <div className="space-y-2">
           {stats.breakdown.map(({ mood, pct }) => (
@@ -173,13 +173,13 @@ export default function Journal({ username, onPlayTrack, onStartMoodRadio, radio
       <section>
         <div className="flex items-end justify-between gap-3 mb-3">
           <div>
-            <h2 className="text-xl font-bold text-white">When you feel {moodLabel(shownMood).toLowerCase()}</h2>
+            <h2 className="section-title">When you feel {moodLabel(shownMood).toLowerCase()}</h2>
             <p className="text-xs text-zinc-500">Songs you liked with this mood</p>
           </div>
           <button
             onClick={() => onStartMoodRadio?.(shownMood)}
             disabled={!!radioLoadingMood}
-            className="shrink-0 px-4 py-2 rounded-full bg-gold-500 text-black text-sm font-semibold hover:bg-gold-400 disabled:opacity-60"
+            className="btn-primary shrink-0 px-4 py-2"
           >
             {radioLoadingMood === shownMood ? "Starting…" : `▶ ${moodLabel(shownMood)} radio`}
           </button>
@@ -207,14 +207,14 @@ export default function Journal({ username, onPlayTrack, onStartMoodRadio, radio
 
       {/* Timeline */}
       <section>
-        <h2 className="text-xl font-bold text-white mb-3">Timeline</h2>
+        <h2 className="section-title mb-3">Timeline</h2>
         <div className="space-y-5">
           {timeline.map((group) => (
             <div key={group.key}>
               <p className="text-xs font-semibold uppercase tracking-widest text-zinc-500 mb-2">{dayHeading(group.date, now)}</p>
               <div className="space-y-1.5">
                 {group.items.map((e, i) => (
-                  <div key={i} className="flex items-center gap-3 rounded-xl bg-white/[0.04] px-3 py-2.5">
+                  <div key={i} className="card flex items-center gap-3 rounded-xl px-3 py-2.5">
                     <span className="w-9 h-9 shrink-0 rounded-lg flex items-center justify-center text-lg" style={{ background: getVibeGradient(e.mood) }}>
                       {moodEmoji(e.mood)}
                     </span>
@@ -228,7 +228,7 @@ export default function Journal({ username, onPlayTrack, onStartMoodRadio, radio
                     <button
                       onClick={() => onStartMoodRadio?.(e.mood)}
                       disabled={!!radioLoadingMood}
-                      className="shrink-0 text-xs text-zinc-400 hover:text-white px-3 py-1.5 rounded-full border border-white/10 hover:border-white/30 disabled:opacity-50"
+                      className="chip shrink-0 px-3 py-1 text-xs"
                     >
                       Play again
                     </button>
