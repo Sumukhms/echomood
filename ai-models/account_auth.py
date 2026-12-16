@@ -148,3 +148,4 @@ def configure_account_auth(app, users):
 
     limiter.init_app(app)
     app.register_blueprint(routes)
+    return limiter

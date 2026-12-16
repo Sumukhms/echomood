@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useCallback } from "react";
 import axios from "axios";
 import LiveLyrics from "./LiveLyrics";
 import { apiBaseUrl } from "../api";
@@ -15,6 +15,22 @@ function isYouTube(url) {
     typeof url === "string" &&
     (url.includes("youtube.com") || url.includes("youtu.be") || url.includes("youtube.com/embed/"))
   );
+}
+
+// Session cache of YouTube lookups (track|artist -> Promise<videoId|null>); the server keeps the
+// permanent cache, this just avoids repeat round trips while the app is open.
+const videoLookups = new Map();
+const lookupKey = (t) => `${t?.track_name || ""}|${t?.artist_name || ""}`.toLowerCase();
+
+function resolveVideo(track) {
+  const key = lookupKey(track);
+  if (!videoLookups.has(key)) {
+    videoLookups.set(key, axios
+      .get("http://localhost:5000/api/music/resolve", { params: { track: track.track_name, artist: track.artist_name || "" } })
+      .then((res) => res.data?.video_id || null)
+      .catch(() => null));
+  }
+  return videoLookups.get(key);
 }
 
 // Repeat-one, or repeat-all with a single track: replay the current song instead of advancing
@@ -47,6 +63,10 @@ export default function GlobalPlayer({
 
   const [resolvedUrl, setResolvedUrl] = useState("");
   const [isLoadingYoutube, setIsLoadingYoutube] = useState(false);
+  // "video" = full song via YouTube, "preview" = 30s clip fallback, "file" = uploaded/direct audio
+  const [playbackSource, setPlaybackSource] = useState("file");
+  const videoSlotRef = useRef(null);
+  const [videoRect, setVideoRect] = useState(null);
   const [showLyrics, setShowLyrics] = useState(false);
 
   const canvasRef = useRef(null);
@@ -284,8 +304,8 @@ export default function GlobalPlayer({
 
       if (videoId && !ytPlayerRef.current) {
         ytPlayerRef.current = new window.YT.Player('yt-player-container', {
-          height: '10',
-          width: '10',
+          height: '100%',
+          width: '100%',
           videoId: videoId,
           playerVars: { autoplay: 1, controls: 0, playsinline: 1, origin: window.location.origin, enablejsapi: 1 },
           events: {
@@ -348,15 +368,6 @@ export default function GlobalPlayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isExternal, resolvedUrl]);
 
-  // Check if it's a 30s/15s preview (iTunes or JioSaavn)
-  const isPreviewUrl = (url) => {
-    return typeof url === "string" && (
-      url.includes("apple.com") || 
-      url.includes("mzstatic.com") || 
-      url.includes("jiotunepreview.jio.com")
-    );
-  };
-
   const [prevTrackUrl, setPrevTrackUrl] = useState(null);
   if (trackUrl !== prevTrackUrl) {
     setPrevTrackUrl(trackUrl);
@@ -382,6 +393,7 @@ export default function GlobalPlayer({
           if (controller.signal.aborted) return;
           objectUrl = URL.createObjectURL(data);
           setResolvedUrl(objectUrl);
+          setPlaybackSource("file");
           setIsPlaying(true);
         })
         .catch(() => {
@@ -393,34 +405,66 @@ export default function GlobalPlayer({
       };
     }
 
-    if (isPreviewUrl(trackUrl) && currentTrack?.track_name) {
+    // Direct YouTube links (e.g. saved embeds) play as-is
+    // (state is reset per track here; the effect is keyed on the track itself)
+    if (isYouTube(trackUrl) || !currentTrack?.track_name) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      setIsLoadingYoutube(true);
-      const query = `${currentTrack.track_name} ${currentTrack.artist_name}`;
-      
-      axios.get("http://localhost:5000/api/music/youtube_url", { params: { q: query } })
-        .then(res => {
-          if (res.data?.youtube_url) {
-            setResolvedUrl(res.data.youtube_url);
-          } else {
-            // Fallback
-            setResolvedUrl(trackUrl);
-          }
-        })
-        .catch(() => {
-          // Fallback
-          setResolvedUrl(trackUrl);
-        })
-        .finally(() => {
-          setIsLoadingYoutube(false);
-          setIsPlaying(true);
-        });
-    } else {
       setResolvedUrl(trackUrl);
+      setPlaybackSource(isYouTube(trackUrl) ? "video" : "file");
       setIsPlaying(true);
+      return;
     }
+
+    // Catalogue songs: play the full song from YouTube; fall back to the preview clip
+    setIsLoadingYoutube(true);
+    let cancelled = false;
+    resolveVideo(currentTrack).then((videoId) => {
+      if (cancelled) return;
+      if (videoId) {
+        setResolvedUrl(`https://www.youtube.com/watch?v=${videoId}`);
+        setPlaybackSource("video");
+      } else {
+        setResolvedUrl(trackUrl);
+        setPlaybackSource("preview");
+      }
+      setIsLoadingYoutube(false);
+      setIsPlaying(true);
+    });
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trackUrl, currentTrackIndex]);
+
+  // Full screen: lay the (never-moved) video over the artwork slot, tracking its size/position
+  useLayoutEffect(() => {
+    const slot = videoSlotRef.current;
+    if (!isFullScreen || !isExternal || !slot) {
+      const id = requestAnimationFrame(() => setVideoRect(null));
+      return () => cancelAnimationFrame(id);
+    }
+    const measure = () => {
+      const r = slot.getBoundingClientRect();
+      setVideoRect({ top: r.top, left: r.left, width: r.width, height: r.height });
+    };
+    const frame = requestAnimationFrame(measure);
+    const settle = setTimeout(measure, 550); // after the expand transition
+    const ro = new ResizeObserver(measure);
+    ro.observe(slot);
+    window.addEventListener("resize", measure);
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(settle);
+      ro.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [isFullScreen, isExternal, showLyrics]);
+
+  // Halfway through a song, look up the next one so it starts instantly
+  const pastHalfway = duration > 0 && currentTime > duration / 2;
+  useEffect(() => {
+    if (!pastHalfway) return;
+    const next = queue[currentTrackIndex + 1];
+    if (next?.track_name && !isYouTube(next.file_url || next.preview_url)) resolveVideo(next);
+  }, [pastHalfway, queue, currentTrackIndex]);
 
   // Pause local audio when switching to external/YouTube
   useEffect(() => {
@@ -864,10 +908,15 @@ export default function GlobalPlayer({
         onError={() => setAudioError(true)}
       />
 
-      {/* Hidden YouTube background player using raw IFrame API */}
+      {/* YouTube player. YouTube's terms require it to stay visible (min 200x200), so it is
+          docked above the player bar, or laid over the artwork slot in full screen. */}
       {isExternal && (
-        <div style={{ position: 'absolute', opacity: 0, pointerEvents: 'none', width: '10px', height: '10px', overflow: 'hidden' }}>
-          <div id="yt-player-container"></div>
+        <div
+          className={videoRect ? "z-30 overflow-hidden rounded-2xl bg-black shadow-2xl"
+            : "absolute bottom-full mb-3 left-2 right-2 md:left-auto md:right-4 md:w-[356px] aspect-video z-30 overflow-hidden rounded-xl border border-white/10 bg-black shadow-2xl"}
+          style={videoRect ? { position: "fixed", ...videoRect } : undefined}
+        >
+          <div id="yt-player-container" className="w-full h-full"></div>
         </div>
       )}
 
@@ -886,8 +935,11 @@ export default function GlobalPlayer({
         {isFullScreen ? (
           /* FULLSCREEN PLAYER (Mobile and Desktop) */
           <div className="flex-1 flex flex-col items-center justify-center animate-fade-in w-full max-w-xl mx-auto h-full">
-            {/* Artwork */}
-            {currentTrack && (
+            {/* Artwork (or the video, laid over this slot) */}
+            {currentTrack && isExternal && (
+              <div ref={videoSlotRef} className="w-full max-w-xl aspect-video mb-6 rounded-2xl bg-black/40" />
+            )}
+            {currentTrack && !isExternal && (
               <img 
                 src={currentTrack.cover_url || '/logo.png'} 
                 className={`w-64 h-64 sm:w-80 sm:h-80 object-cover rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.5)] mb-6 transition-all duration-300 ${showLyrics ? 'hidden md:block' : 'block'}`}
@@ -908,6 +960,7 @@ export default function GlobalPlayer({
                 <div className="min-w-0 text-left">
                   <h2 className="text-2xl sm:text-3xl font-bold text-white truncate">{currentTrack.track_name}</h2>
                   <p className="text-sm sm:text-base text-zinc-400 truncate mt-1">{currentTrack.artist_name}</p>
+                  {isLoadingYoutube ? <span className="block text-xs mt-1 text-zinc-500">Finding full song…</span> : playbackSource === "preview" ? <span className="block text-xs mt-1 text-gold-400" title="No full version found; playing the 30-second preview">Preview only</span> : null}
                 </div>
                 <button 
                   onClick={toggleLike}
@@ -1128,6 +1181,7 @@ export default function GlobalPlayer({
                 <div className="min-w-0">
                   <p className="text-xs text-white font-medium truncate">{currentTrack ? currentTrack.track_name : "No track playing"}</p>
                   <p className="text-[10px] text-zinc-400 truncate mt-0.5">{currentTrack?.artist_name}</p>
+                  {isLoadingYoutube ? <span className="block text-[10px] text-zinc-500">Finding full song…</span> : playbackSource === "preview" ? <span className="block text-[10px] text-gold-400" title="No full version found; playing the 30-second preview">Preview only</span> : null}
                 </div>
               </div>
 
@@ -1176,6 +1230,7 @@ export default function GlobalPlayer({
                     <>
                       <p className="text-sm text-white truncate font-medium">{currentTrack.track_name}</p>
                       <p className="text-xs text-zinc-400 truncate">{currentTrack.artist_name}</p>
+                  {isLoadingYoutube ? <span className="block text-[10px] text-zinc-500">Finding full song…</span> : playbackSource === "preview" ? <span className="block text-[10px] text-gold-400" title="No full version found; playing the 30-second preview">Preview only</span> : null}
                     </>
                   ) : (
                     <p className="text-sm text-zinc-500">No track playing</p>

@@ -1,4 +1,6 @@
 import os
+import re
+from datetime import datetime
 from bson import ObjectId
 import uuid
 import json
@@ -33,7 +35,7 @@ os.makedirs(app.config["VAULT_FOLDER"], exist_ok=True)
 print("Booting up AI Brain...")
 recommender = RegionalMusicRecommender()
 db_manager = MongoManager()
-configure_account_auth(app, db_manager)
+limiter = configure_account_auth(app, db_manager)
 voice_analyzer = VoiceEmotionAnalyzer(device_id=None)
 face_analyzer = FacialEmotionAnalyzer()
 text_analyzer = ImprovedTextAnalyzer()
@@ -793,50 +795,76 @@ def search_library():
     return jsonify({"success": True, "results": results, "query": query})
 
 
-# ── youtube search ────────────────────────────────────────────────────────────
+# ── full-song playback via YouTube ──────────────────────────────────────────
+# Songs are matched to an embeddable YouTube video once and cached in MongoDB.
+# The YouTube Data API allows ~100 searches/day on the free quota, so the cache
+# (and the per-user limit below) is what keeps playback working at scale.
 
-@app.route("/api/music/youtube_url", methods=["GET"])
-def get_youtube_url():
-    query = (request.args.get("q") or "").strip()
-    if not query:
-        return jsonify({"success": False, "error": "Query required"}), 400
-        
+VIDEO_NOT_FOUND_RETRY = 7 * 24 * 3600  # seconds before re-searching a miss
+
+
+def _video_cache_key(track, artist):
+    clean = lambda s: " ".join(re.sub(r"[^\w\s]", " ", s.casefold()).split())
+    return f"{clean(track)}|{clean(artist)}"
+
+
+def _search_youtube_video(track, artist):
+    """Return (video_id, title) or (None, "") if nothing playable; raises on quota/config errors."""
+    api_key = os.getenv("YOUTUBE_API_KEY")
+    if not api_key:
+        raise RuntimeError("not_configured")
+    res = requests.get(
+        "https://www.googleapis.com/youtube/v3/search",
+        params={
+            "part": "snippet",
+            "q": f"{track} {artist} audio".strip(),
+            "type": "video",
+            "videoEmbeddable": "true",
+            "videoSyndicated": "true",
+            "maxResults": 1,
+            "key": api_key,
+        },
+        timeout=8,
+    )
+    if res.status_code == 403:
+        raise RuntimeError("quota")
+    res.raise_for_status()
+    items = res.json().get("items", [])
+    if not items:
+        return None, ""
+    return items[0]["id"]["videoId"], items[0]["snippet"].get("title", "")
+
+
+@app.route("/api/music/resolve", methods=["GET"])
+@limiter.limit("120 per hour", key_func=lambda: g.username)
+def resolve_music():
+    track = (request.args.get("track") or "").strip()[:200]
+    artist = (request.args.get("artist") or "").strip()[:200]
+    if not track:
+        return jsonify({"success": False, "error": "track is required"}), 400
+
+    key = _video_cache_key(track, artist)
+    cached = db_manager.get_cached_video(key)
+    if cached:
+        if cached.get("video_id"):
+            return jsonify({"success": True, "video_id": cached["video_id"], "cached": True})
+        checked = cached.get("checked_at")
+        if checked and (datetime.utcnow() - checked).total_seconds() < VIDEO_NOT_FOUND_RETRY:
+            return jsonify({"success": False, "reason": "not_found"})
+
     try:
-        import urllib.parse
-        import base64
-        from Crypto.Cipher import DES
-
-        def decrypt_url(url):
-            des_cipher = DES.new(b"38346591", DES.MODE_ECB)
-            enc_url = base64.b64decode(url.strip())
-            dec_url = des_cipher.decrypt(enc_url).decode('utf-8')
-            pad = ord(dec_url[-1])
-            dec_url = dec_url[:-pad]
-            return dec_url.replace("_96.mp4", "_320.mp4")
-
-        # Clean query by removing 'official audio' if the frontend appended it
-        clean_query = query.replace(" official audio", "")
-        search_url = f"https://www.jiosaavn.com/api.php?__call=search.getResults&q={urllib.parse.quote(clean_query)}&n=1&p=1&_format=json&_marker=0&ctx=web6dot0"
-        search_res = requests.get(search_url, timeout=5)
-        search_data = search_res.json()
-        results = search_data.get("results", [])
-        
-        if results:
-            pids = ",".join([item["id"] for item in results if "id" in item])
-            details_url = f"https://www.jiosaavn.com/api.php?__call=song.getDetails&pids={pids}&_format=json&_marker=0&ctx=web6dot0"
-            details_res = requests.get(details_url, timeout=5)
-            details_data = details_res.json()
-            
-            for song in details_data.get("songs", []):
-                encrypted = song.get("encrypted_media_url")
-                if encrypted:
-                    decrypted_link = decrypt_url(encrypted)
-                    return jsonify({"success": True, "youtube_url": decrypted_link, "video_id": song.get("id")})
-                    
+        video_id, title = _search_youtube_video(track, artist)
+    except RuntimeError as e:
+        # Quota exhausted or key missing: don't cache, the client falls back to the preview
+        return jsonify({"success": False, "reason": str(e)})
     except Exception as e:
-        print(f"Error fetching full audio from JioSaavn for '{query}': {e}")
-        
-    return jsonify({"success": False, "error": "Could not extract full audio"}), 200
+        print(f"YouTube search failed for '{track}' / '{artist}': {e}")
+        return jsonify({"success": False, "reason": "error"})
+
+    db_manager.cache_video(key, video_id, title)
+    if not video_id:
+        return jsonify({"success": False, "reason": "not_found"})
+    return jsonify({"success": True, "video_id": video_id, "cached": False})
 
 
 # ── lyrics ────────────────────────────────────────────────────────────────────
@@ -1376,4 +1404,4 @@ def generate_story():
 
 if __name__ == "__main__":
     print("Starting VIP AI Server on port 5000...")
-    app.run(port=5000, debug=True)
+    app.run(port=5000, debug=True)
