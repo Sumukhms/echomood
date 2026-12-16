@@ -17,8 +17,9 @@ function isYouTube(url) {
   );
 }
 
-// Session cache of YouTube lookups (track|artist -> Promise<videoId|null>); the server keeps the
-// permanent cache, this just avoids repeat round trips while the app is open.
+// Session cache of YouTube lookups (track|artist -> Promise<{videoId, reason}>); the server keeps
+// the permanent cache, this just avoids repeat round trips while the app is open.
+// Only definite answers are kept: a quota/network miss is retried on the next play.
 const videoLookups = new Map();
 const lookupKey = (t) => `${t?.track_name || ""}|${t?.artist_name || ""}`.toLowerCase();
 
@@ -27,13 +28,26 @@ function resolveVideo(track) {
   if (!videoLookups.has(key)) {
     videoLookups.set(key, axios
       .get("http://localhost:5000/api/music/resolve", { params: { track: track.track_name, artist: track.artist_name || "" } })
-      .then((res) => res.data?.video_id || null)
-      .catch(() => null));
+      .then((res) => {
+        if (res.data?.video_id) return { videoId: res.data.video_id };
+        if (res.data?.reason !== "not_found") videoLookups.delete(key);
+        return { videoId: null, reason: res.data?.reason || "error" };
+      })
+      .catch(() => {
+        videoLookups.delete(key);
+        return { videoId: null, reason: "error" };
+      }));
   }
   return videoLookups.get(key);
 }
 
 // Repeat-one, or repeat-all with a single track: replay the current song instead of advancing
+const MAX_AUTO_SKIPS = 5;
+const UNAVAILABLE_MESSAGES = {
+  not_found: "No full version found, skipping",
+  quota: "Today's new-song limit is reached, skipping to saved songs",
+};
+
 const shouldRestartCurrent = (repeatMode, queueLength) =>
   repeatMode === 2 || (repeatMode === 1 && queueLength <= 1);
 
@@ -65,6 +79,9 @@ export default function GlobalPlayer({
   const [isLoadingYoutube, setIsLoadingYoutube] = useState(false);
   // "video" = full song via YouTube, "preview" = 30s clip fallback, "file" = uploaded/direct audio
   const [playbackSource, setPlaybackSource] = useState("file");
+  // Shown when a song can't be played in full and is skipped
+  const [unavailableNote, setUnavailableNote] = useState("");
+  const autoSkipsRef = useRef(0);
   const videoSlotRef = useRef(null);
   const [videoRect, setVideoRect] = useState(null);
   const [showLyrics, setShowLyrics] = useState(false);
@@ -415,22 +432,38 @@ export default function GlobalPlayer({
       return;
     }
 
-    // Catalogue songs: play the full song from YouTube; fall back to the preview clip
+    // Catalogue songs play the full version from YouTube. Songs without one are skipped
+    // (no 30-second previews), up to MAX_AUTO_SKIPS in a row so a bad run can't loop forever.
     setIsLoadingYoutube(true);
     let cancelled = false;
-    resolveVideo(currentTrack).then((videoId) => {
+    let skipTimer;
+    resolveVideo(currentTrack).then(({ videoId, reason }) => {
       if (cancelled) return;
+      setIsLoadingYoutube(false);
       if (videoId) {
+        autoSkipsRef.current = 0;
+        setUnavailableNote("");
         setResolvedUrl(`https://www.youtube.com/watch?v=${videoId}`);
         setPlaybackSource("video");
-      } else {
-        setResolvedUrl(trackUrl);
-        setPlaybackSource("preview");
+        setIsPlaying(true);
+        return;
       }
-      setIsLoadingYoutube(false);
-      setIsPlaying(true);
+      setPlaybackSource("unavailable");
+      setIsPlaying(false);
+      const { playNext: next, queueLength } = latestRef.current;
+      const canSkip = !isGuest && queueLength > 1 && autoSkipsRef.current < MAX_AUTO_SKIPS;
+      if (canSkip) {
+        autoSkipsRef.current += 1;
+        setUnavailableNote(UNAVAILABLE_MESSAGES[reason] || "Couldn't load this song, skipping");
+        skipTimer = setTimeout(() => next(), 1200);
+      } else {
+        autoSkipsRef.current = 0;
+        setUnavailableNote(reason === "quota"
+          ? "Today's new-song limit is reached. Songs played before still work."
+          : "This song isn't available in full right now.");
+      }
     });
-    return () => { cancelled = true; };
+    return () => { cancelled = true; clearTimeout(skipTimer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trackUrl, currentTrackIndex]);
 
@@ -463,7 +496,7 @@ export default function GlobalPlayer({
   useEffect(() => {
     if (!pastHalfway) return;
     const next = queue[currentTrackIndex + 1];
-    if (next?.track_name && !isYouTube(next.file_url || next.preview_url)) resolveVideo(next);
+    if (next?.track_name && !isYouTube(next.file_url || next.preview_url) && !(next.file_url || "").includes("/api/vault/")) resolveVideo(next);
   }, [pastHalfway, queue, currentTrackIndex]);
 
   // Pause local audio when switching to external/YouTube
@@ -960,7 +993,7 @@ export default function GlobalPlayer({
                 <div className="min-w-0 text-left">
                   <h2 className="text-2xl sm:text-3xl font-bold text-white truncate">{currentTrack.track_name}</h2>
                   <p className="text-sm sm:text-base text-zinc-400 truncate mt-1">{currentTrack.artist_name}</p>
-                  {isLoadingYoutube ? <span className="block text-xs mt-1 text-zinc-500">Finding full song…</span> : playbackSource === "preview" ? <span className="block text-xs mt-1 text-gold-400" title="No full version found; playing the 30-second preview">Preview only</span> : null}
+                  {isLoadingYoutube ? <span className="block text-xs mt-1 text-zinc-500">Finding full song…</span> : unavailableNote && playbackSource === "unavailable" ? <span className="block text-xs mt-1 text-gold-400">{unavailableNote}</span> : null}
                 </div>
                 <button 
                   onClick={toggleLike}
@@ -1181,7 +1214,7 @@ export default function GlobalPlayer({
                 <div className="min-w-0">
                   <p className="text-xs text-white font-medium truncate">{currentTrack ? currentTrack.track_name : "No track playing"}</p>
                   <p className="text-[10px] text-zinc-400 truncate mt-0.5">{currentTrack?.artist_name}</p>
-                  {isLoadingYoutube ? <span className="block text-[10px] text-zinc-500">Finding full song…</span> : playbackSource === "preview" ? <span className="block text-[10px] text-gold-400" title="No full version found; playing the 30-second preview">Preview only</span> : null}
+                  {isLoadingYoutube ? <span className="block text-[10px] text-zinc-500">Finding full song…</span> : unavailableNote && playbackSource === "unavailable" ? <span className="block text-[10px] text-gold-400">{unavailableNote}</span> : null}
                 </div>
               </div>
 
@@ -1230,7 +1263,7 @@ export default function GlobalPlayer({
                     <>
                       <p className="text-sm text-white truncate font-medium">{currentTrack.track_name}</p>
                       <p className="text-xs text-zinc-400 truncate">{currentTrack.artist_name}</p>
-                  {isLoadingYoutube ? <span className="block text-[10px] text-zinc-500">Finding full song…</span> : playbackSource === "preview" ? <span className="block text-[10px] text-gold-400" title="No full version found; playing the 30-second preview">Preview only</span> : null}
+                  {isLoadingYoutube ? <span className="block text-[10px] text-zinc-500">Finding full song…</span> : unavailableNote && playbackSource === "unavailable" ? <span className="block text-[10px] text-gold-400">{unavailableNote}</span> : null}
                     </>
                   ) : (
                     <p className="text-sm text-zinc-500">No track playing</p>

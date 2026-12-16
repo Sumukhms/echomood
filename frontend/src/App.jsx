@@ -9,6 +9,7 @@ import Sidebar from "./components/Sidebar";
 import Profile from "./components/Profile";
 import Library from "./components/Library";
 import Community from "./components/Community";
+import Journal from "./components/Journal";
 import SearchPage from "./components/SearchPage";
 import { NAV_ITEMS } from "./components/navItems";
 
@@ -16,6 +17,22 @@ import { NAV_ITEMS } from "./components/navItems";
 function normaliseTrack(t) {
   return { ...t, file_url: t.file_url || t.preview_url || "" };
 }
+
+// Where each mood sits on the energy/vibe map the backend DJ uses (see /api/dj/next),
+// so "Tune this mix" starts from the mood that's playing.
+const MOOD_POINTS = {
+  happy: [60, 85], calm: [20, 65], focused: [55, 50], energetic: [85, 50], party: [90, 80],
+  romantic: [45, 60], nostalgic: [40, 25], sad: [20, 15], sleepy: [10, 45], angry: [85, 30],
+};
+
+// "Tune this mix": the neighbouring mood in each direction (same mood = already at the end)
+const TUNE_MAP = {
+  calmer: { party: "happy", energetic: "focused", angry: "energetic", happy: "calm", focused: "calm", romantic: "calm", nostalgic: "sad", calm: "sleepy", sad: "sleepy", sleepy: "sleepy" },
+  energy: { sleepy: "calm", calm: "focused", sad: "nostalgic", nostalgic: "romantic", romantic: "happy", focused: "energetic", happy: "party", energetic: "party", angry: "energetic", party: "party" },
+  happier: { sad: "nostalgic", nostalgic: "romantic", romantic: "happy", calm: "happy", focused: "happy", sleepy: "calm", angry: "energetic", energetic: "party", happy: "party", party: "party" },
+  moodier: { party: "energetic", happy: "romantic", romantic: "nostalgic", nostalgic: "sad", calm: "sad", focused: "nostalgic", energetic: "angry", sleepy: "sad", angry: "angry", sad: "sad" },
+};
+const TUNE_FALLBACK = { calmer: "calm", energy: "energetic", happier: "happy", moodier: "sad" };
 
 const getMoodBackground = (mood) => {
   switch (mood?.toLowerCase()) {
@@ -70,7 +87,6 @@ export default function App() {
   // DJ Mode State
   const [djEnergy, setDjEnergy] = useState(50);
   const [djVibe, setDjVibe] = useState(50);
-  const [isDjActive, setIsDjActive] = useState(false);
   const [djLoading, setDjLoading] = useState(false);
 
   const [queue, setQueue] = useState([]);
@@ -92,8 +108,7 @@ export default function App() {
   const [searchSuggestions, setSearchSuggestions] = useState([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   
-  const [djTab, setDjTab] = useState('solo'); // 'solo' or 'party'
-  const [djSource, setDjSource] = useState('global'); // 'global' or 'library'
+  const [showParty, setShowParty] = useState(false);
   const [partyMessages, setPartyMessages] = useState([]);
   const [chatInput, setChatInput] = useState("");
   const [partyHost, setPartyHost] = useState("Host");
@@ -102,6 +117,14 @@ export default function App() {
   const syncFailCount = useRef(0);
   const searchDebounceRef = useRef(null);
   const globalPlayerStateRef = useRef({ isPlaying: false, currentTime: 0 });
+
+  // Escape closes the "Listen together" panel
+  useEffect(() => {
+    if (!showParty) return;
+    const onKey = (e) => { if (e.key === "Escape") setShowParty(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showParty]);
 
   // Listen for GlobalPlayer state changes
   useEffect(() => {
@@ -217,6 +240,11 @@ export default function App() {
     setCurrentTrackIndex(safeIndex);
     setIsEndlessSession(!!options.isEndless);
     setSessionMood(options.seedMood || null);
+    const point = MOOD_POINTS[options.seedMood];
+    if (point) {
+      setDjEnergy(point[0]);
+      setDjVibe(point[1]);
+    }
     // The AI DJ note belongs to the mix it introduced; drop it when something else plays
     if (!options.keepDjNote) setAiExplanation(null);
   };
@@ -407,31 +435,6 @@ export default function App() {
   };
 
   // ── Party Mode panel ────────────────────────────────────────────────────────
-  // DJ Mode: fetch tracks based on energy and vibe
-  const fetchDJTracks = async (energy, vibe) => {
-    setDjLoading(true);
-    try {
-      const res = await axios.post("http://localhost:5000/api/dj/next", {
-        energy,
-        vibe,
-        username: currentUser?.username,
-        source: djSource
-      });
-      if (res.data?.success && res.data.tracks?.length > 0) {
-        const tracks = res.data.tracks.map(normaliseTrack);
-        setQueue(tracks);
-        setCurrentTrackIndex(0);
-        setIsEndlessSession(true);
-        setSessionMood(res.data.mood);
-        setIsDjActive(true);
-      }
-    } catch (err) {
-      console.error("DJ Mode fetch failed:", err);
-    } finally {
-      setDjLoading(false);
-    }
-  };
-
   const fetchDJTracksForParty = async (energy, vibe) => {
     if (!partyCode) return;
     setDjLoading(true);
@@ -440,7 +443,7 @@ export default function App() {
         energy,
         vibe,
         username: currentUser?.username,
-        source: djSource
+        source: "global"
       });
       if (res.data?.success && res.data.tracks?.length > 0) {
         // Add each track to the party queue
@@ -604,160 +607,19 @@ export default function App() {
     }
   };
 
-  const DJ_PRESETS = [
-    { name: "Chill Lounge", emoji: "🌊", energy: 20, vibe: 60, color: "from-cyan-500/20 to-blue-600/20 border-cyan-500/30" },
-    { name: "Late Night Drive", emoji: "🌙", energy: 40, vibe: 40, color: "from-indigo-500/20 to-purple-600/20 border-indigo-500/30" },
-    { name: "House Party", emoji: "🔥", energy: 90, vibe: 80, color: "from-orange-500/20 to-red-600/20 border-orange-500/30" },
-    { name: "Workout Beast", emoji: "💪", energy: 95, vibe: 70, color: "from-green-500/20 to-emerald-600/20 border-green-500/30" },
-    { name: "Heartbreak Hours", emoji: "💔", energy: 20, vibe: 15, color: "from-blue-500/20 to-slate-600/20 border-blue-500/30" },
-    { name: "Study Zone", emoji: "📚", energy: 30, vibe: 50, color: "from-violet-500/20 to-fuchsia-600/20 border-violet-500/30" },
-  ];
-
-  const getVibeLabel = (v) => {
-    if (v <= 20) return "Melancholic";
-    if (v <= 40) return "Moody";
-    if (v <= 60) return "Balanced";
-    if (v <= 80) return "Uplifting";
-    return "Euphoric";
+  // ── Tune the current mix (replaces the separate DJ page) ─────────────────────
+  // Each button moves to a neighbouring mood, so the change is predictable.
+  const tuneTargets = Object.fromEntries(
+    Object.entries(TUNE_MAP).map(([dir, map]) => [dir, sessionMood ? map[sessionMood] ?? TUNE_FALLBACK[dir] : null])
+  );
+  const tuneMix = (direction) => {
+    const target = tuneTargets[direction];
+    if (target && target !== sessionMood) startMoodRadio(target);
   };
 
-  const getEnergyLabel = (e) => {
-    if (e <= 20) return "Ambient";
-    if (e <= 40) return "Relaxed";
-    if (e <= 60) return "Moderate";
-    if (e <= 80) return "High Energy";
-    return "Maximum";
-  };
-
-  const renderDJPanel = () => {
-    // Dynamic BG for Solo Mix
-    const hue = 240 - (djVibe * 2); // Vibe 0 -> Hue 240 (Blue), Vibe 100 -> Hue 40 (Orange)
-    const saturation = 50 + (djEnergy / 2);
-    const dynamicStyle = {
-      background: `radial-gradient(circle at top, hsl(${hue}, ${saturation}%, 20%) 0%, transparent 80%)`
-    };
-
-    return (
-      <div className="w-full max-w-3xl mx-auto animate-fade-in space-y-6">
-        {/* Tab Switcher */}
-        <div className="flex bg-black/40 p-1.5 rounded-2xl border border-white/10 backdrop-blur-xl relative z-10">
-          <button 
-            onClick={() => setDjTab('solo')} 
-            className={`flex-1 py-3 text-sm font-medium rounded-xl transition-all duration-300 ${djTab === 'solo' ? 'bg-white/10 text-white shadow-lg border border-white/5' : 'text-zinc-500 hover:text-white hover:bg-white/5'}`}
-          >
-            🎧 Solo Mix
-          </button>
-          <button 
-            onClick={() => setDjTab('party')} 
-            className={`flex-1 py-3 text-sm font-medium rounded-xl transition-all duration-300 flex items-center justify-center gap-2 ${djTab === 'party' ? 'bg-white/10 text-white shadow-lg border border-white/5' : 'text-zinc-500 hover:text-white hover:bg-white/5'}`}
-          >
-            🎉 Party Room
-            {partyCode && <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_8px_rgba(52,211,153,0.8)]" />}
-          </button>
-        </div>
-
-        {djTab === 'solo' ? (
-          /* ── Solo DJ Controls ─────────────────────────────────── */
-          <div className="p-8 border rounded-3xl bg-black/40 border-white/10 backdrop-blur-2xl relative overflow-hidden transition-colors duration-1000" style={dynamicStyle}>
-            <div className="text-center mb-8 relative z-10">
-              <h3 className="font-serif text-3xl text-white mb-2 font-light">Set the Vibe</h3>
-              <p className="text-sm text-zinc-400 mb-6">
-                Generate a continuous, endless music session tailored to your mood.
-              </p>
-              
-              {/* Source Toggle */}
-              <div className="inline-flex items-center p-1 bg-black/40 border border-white/10 rounded-xl max-w-xs mx-auto">
-                <button 
-                  onClick={() => setDjSource('global')}
-                  className={`flex-1 py-2 px-4 text-xs font-semibold rounded-lg transition-all ${djSource === 'global' ? 'bg-purple-600 text-white shadow-md' : 'text-zinc-400 hover:text-white'}`}
-                >
-                  🌍 Global Hits
-                </button>
-                <button 
-                  onClick={() => setDjSource('library')}
-                  className={`flex-1 py-2 px-4 text-xs font-semibold rounded-lg transition-all ${djSource === 'library' ? 'bg-purple-600 text-white shadow-md' : 'text-zinc-400 hover:text-white'}`}
-                >
-                  📚 My Library
-                </button>
-              </div>
-            </div>
-
-            {/* Quick Presets */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-10 relative z-10">
-              {DJ_PRESETS.map((preset) => (
-                <button
-                  key={preset.name}
-                  onClick={() => {
-                    setDjEnergy(preset.energy);
-                    setDjVibe(preset.vibe);
-                    fetchDJTracks(preset.energy, preset.vibe);
-                  }}
-                  disabled={djLoading}
-                  className={`p-4 rounded-2xl border bg-gradient-to-br ${preset.color} backdrop-blur-md hover:scale-[1.02] hover:shadow-xl active:scale-95 transition-all duration-300 text-left disabled:opacity-50`}
-                >
-                  <span className="text-2xl block mb-2">{preset.emoji}</span>
-                  <p className="text-sm font-medium text-white">{preset.name}</p>
-                </button>
-              ))}
-            </div>
-
-            {/* Mood Mixer Sliders */}
-            <div className="space-y-8 mb-10 p-6 rounded-2xl bg-black/40 border border-white/5 backdrop-blur-sm relative z-10">
-              <div>
-                <div className="flex justify-between items-center mb-4">
-                  <label className="text-xs tracking-widest uppercase text-zinc-400">Energy Level</label>
-                  <span className="text-xs text-white font-medium bg-white/10 px-2 py-1 rounded-full">{getEnergyLabel(djEnergy)}</span>
-                </div>
-                <input
-                  type="range" min="0" max="100" value={djEnergy}
-                  onChange={(e) => setDjEnergy(Number(e.target.value))}
-                  className="w-full h-2 rounded-full appearance-none bg-zinc-800 accent-white cursor-pointer"
-                />
-                <div className="flex justify-between text-[10px] text-zinc-500 mt-2 font-medium tracking-widest uppercase">
-                  <span>Chill</span><span>Hype</span>
-                </div>
-              </div>
-
-              <div>
-                <div className="flex justify-between items-center mb-4">
-                  <label className="text-xs tracking-widest uppercase text-zinc-400">Vibe Resonance</label>
-                  <span className="text-xs text-white font-medium bg-white/10 px-2 py-1 rounded-full">{getVibeLabel(djVibe)}</span>
-                </div>
-                <input
-                  type="range" min="0" max="100" value={djVibe}
-                  onChange={(e) => setDjVibe(Number(e.target.value))}
-                  className="w-full h-2 rounded-full appearance-none bg-zinc-800 accent-white cursor-pointer"
-                />
-                <div className="flex justify-between text-[10px] text-zinc-500 mt-2 font-medium tracking-widest uppercase">
-                  <span>Melancholic</span><span>Euphoric</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Launch Button */}
-            <button
-              onClick={() => fetchDJTracks(djEnergy, djVibe)}
-              disabled={djLoading}
-              className="w-full py-4 bg-white text-black font-semibold rounded-2xl hover:bg-zinc-200 transition-all disabled:opacity-50 flex items-center justify-center gap-2 shadow-xl hover:shadow-white/20 relative z-10"
-            >
-              {djLoading ? (
-                <><span className="animate-spin">⏳</span> Curating your session...</>
-              ) : isDjActive ? (
-                <>🔄 Refresh Mix</>
-              ) : (
-                <>🎵 Start DJ Session</>
-              )}
-            </button>
-
-            {isDjActive && (
-              <p className="text-center text-xs text-zinc-400 mt-5 relative z-10">
-                DJ Mode is active · Songs auto-queue as you listen
-              </p>
-            )}
-          </div>
-        ) : (
-          /* ── Collaborative Party Section ─────────────────────── */
-          <div className="p-6 sm:p-8 border rounded-3xl bg-gradient-to-br from-purple-900/20 via-black to-black border-purple-500/20 backdrop-blur-2xl">
+  // ── Listen together (party room), opened from the top bar ───────────────────
+  const renderPartyPanel = () => (
+    <div className="p-6 sm:p-8 border rounded-3xl bg-gradient-to-br from-purple-900/20 via-black to-black border-purple-500/20 backdrop-blur-2xl">
             <div className="text-center mb-8">
               <h3 className="font-serif text-3xl text-purple-300 mb-2">Party Session</h3>
               <p className="text-sm text-zinc-400">
@@ -821,7 +683,7 @@ export default function App() {
                            <h4 className="text-sm font-bold text-white flex items-center gap-2">
                              <span>🤖</span> Party Auto-DJ
                            </h4>
-                           <p className="text-[10px] text-purple-200 mt-1">Use the sliders in "Solo Mix" to set the vibe, then click below to add AI tracks to the party queue.</p>
+                           <p className="text-[10px] text-purple-200 mt-1">Adds songs that match the vibe of what's playing now.</p>
                          </div>
                        </div>
                        <button 
@@ -1052,17 +914,14 @@ export default function App() {
               </div>
             )}
           </div>
-        )}
-      </div>
-    );
-  };
+  );
 
   // ── render ──────────────────────────────────────────────────────────────────
   const initial = (currentUser.username || "?").charAt(0).toUpperCase();
   const djNote = aiExplanation ? { mood: detectedMood, text: aiExplanation } : null;
 
   return (
-    <div className={`relative min-h-screen font-sans text-zinc-200 bg-zinc-950 overflow-x-hidden ${queue.length > 0 ? 'pb-44 md:pb-28' : 'pb-20 md:pb-0'}`}>
+    <div className={`relative min-h-screen font-sans text-zinc-200 bg-zinc-950 overflow-x-clip ${queue.length > 0 ? 'pb-44 md:pb-28' : 'pb-20 md:pb-0'}`}>
       {/* Ambient background, tinted by the current mood */}
       <div
         className="fixed inset-0 z-0 bg-center bg-cover opacity-30 mix-blend-luminosity"
@@ -1124,6 +983,16 @@ export default function App() {
             {/* Top bar: logo on mobile, profile on all sizes */}
             <div className="flex items-center justify-between md:justify-end mb-4 md:mb-6">
               <span className="md:hidden font-serif italic text-2xl text-white">Echomood</span>
+              <div className="flex items-center gap-2">
+              <button
+                onClick={() => setShowParty(true)}
+                className="relative flex items-center gap-2 h-9 px-3 rounded-full bg-white/10 text-white text-sm hover:bg-white/20 transition-colors"
+                title={partyCode ? `In room ${partyCode}` : "Listen together with friends"}
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-4 h-4"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></svg>
+                <span className="hidden sm:inline">{partyCode ? `Room ${partyCode}` : "Listen together"}</span>
+                {partyCode && <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-zinc-950" />}
+              </button>
               <button
                 onClick={() => navigate("profile")}
                 className={`w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold transition-all ${
@@ -1133,6 +1002,7 @@ export default function App() {
               >
                 {initial}
               </button>
+              </div>
             </div>
 
             {/* Panels stay mounted so each keeps its state when you switch */}
@@ -1145,6 +1015,10 @@ export default function App() {
                 onStartMoodRadio={startMoodRadio}
                 radioLoadingMood={radioLoadingMood}
                 currentTrack={currentTrack}
+                nowMood={isEndlessSession ? sessionMood : null}
+                onTuneMix={tuneMix}
+                tuneTargets={tuneTargets}
+                tuneLoading={!!radioLoadingMood}
               />
             </div>
 
@@ -1162,12 +1036,13 @@ export default function App() {
               <Library currentUser={currentUser} onPlayTrack={handlePlay} />
             </div>
 
-            <div className={activeTab === "party" ? "block" : "hidden"}>
-              <div className="w-full max-w-3xl mx-auto mb-6">
-                <h1 className="text-3xl font-bold text-white">DJ &amp; Party</h1>
-                <p className="text-sm text-zinc-400 mt-1">Mix by energy and vibe on your own, or host a room and listen together.</p>
-              </div>
-              {renderDJPanel()}
+            <div className={activeTab === "journal" ? "block" : "hidden"}>
+              <Journal
+                username={currentUser.username}
+                onPlayTrack={handlePlay}
+                onStartMoodRadio={startMoodRadio}
+                radioLoadingMood={radioLoadingMood}
+              />
             </div>
 
             <div className={activeTab === "community" ? "block" : "hidden"}>
@@ -1175,7 +1050,7 @@ export default function App() {
             </div>
 
             <div className={activeTab === "profile" ? "block" : "hidden"}>
-              <Profile username={currentUser.username} userProfile={userProfile} onProfileUpdate={(p) => setUserProfile({...p, is_public: userProfile?.is_public})} onLogout={handleLogout} />
+              <Profile username={currentUser.username} userProfile={userProfile} onProfileUpdate={(p) => setUserProfile({...p, is_public: userProfile?.is_public})} onLogout={handleLogout} onOpenCommunity={() => navigate("community")} />
             </div>
           </main>
         </div>
@@ -1197,6 +1072,21 @@ export default function App() {
             </button>
           ))}
         </nav>
+      )}
+
+      {showParty && (
+        <div className="fixed inset-0 z-[70] flex items-start sm:items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-6 overflow-y-auto" onClick={() => setShowParty(false)}>
+          <div className="relative w-full max-w-4xl my-auto" onClick={(e) => e.stopPropagation()}>
+            <button
+              onClick={() => setShowParty(false)}
+              className="absolute -top-1 right-1 sm:top-3 sm:right-3 z-10 w-9 h-9 rounded-full bg-white/10 text-white hover:bg-white/20"
+              aria-label="Close"
+            >
+              ✕
+            </button>
+            {renderPartyPanel()}
+          </div>
+        </div>
       )}
 
       <GlobalPlayer

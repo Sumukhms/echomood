@@ -38,7 +38,14 @@ const VIBE_ADVICE = {
   focused: "Deep focus zone. Instrumental and synthwave keep distractions away.",
 };
 
-export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDetected, onStartMoodRadio, radioLoadingMood, currentTrack }) {
+const TUNE_OPTIONS = [
+  { id: "calmer", label: "Calmer", icon: "🌙" },
+  { id: "energy", label: "More energy", icon: "⚡" },
+  { id: "happier", label: "Happier", icon: "☀️" },
+  { id: "moodier", label: "Moodier", icon: "🌧️" },
+];
+
+export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDetected, onStartMoodRadio, radioLoadingMood, currentTrack, nowMood, onTuneMix, tuneTargets, tuneLoading }) {
   const username = currentUser?.username;
   const [libraryData, setLibraryData] = useState({});
   const [isLoading, setIsLoading] = useState(true);
@@ -111,7 +118,10 @@ export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDete
     setAiMix(mix);
     onPlayTrack(tracks[0], tracks, { isEndless: true, seedMood: mood, keepDjNote: true });
     onMoodDetected?.(mood, tracks, explanation);
-    setTimeout(fetchVibeHistory, 1000);
+    setTimeout(() => {
+      fetchVibeHistory();
+      window.dispatchEvent(new Event("moodLogged")); // refresh the Mood Journal
+    }, 1000);
   };
 
   const handleSave = async (playlist) => {
@@ -307,6 +317,27 @@ export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDete
             </button>
           ))}
         </div>
+
+        {/* Tune what's playing: nudges the current mix instead of a separate DJ page */}
+        {nowMood && onTuneMix && (
+          <div className="mt-4 flex flex-wrap items-center gap-2 animate-fade-in">
+            <span className="text-xs text-zinc-400 mr-1">
+              Playing a <span className="text-white capitalize">{nowMood}</span> mix · tune it:
+            </span>
+            {TUNE_OPTIONS.map(({ id, label, icon }) => (
+              <button
+                key={id}
+                onClick={() => onTuneMix(id)}
+                disabled={tuneLoading || !tuneTargets?.[id] || tuneTargets[id] === nowMood}
+                title={tuneTargets?.[id] && tuneTargets[id] !== nowMood ? `Switch to a ${tuneTargets[id]} mix` : "Already as far as it goes"}
+                className="px-3 py-1.5 rounded-full text-xs border border-white/15 text-zinc-200 hover:border-white/40 hover:bg-white/5 disabled:opacity-50 disabled:cursor-wait"
+              >
+                {icon} {label}
+              </button>
+            ))}
+            {tuneLoading && <span className="w-3.5 h-3.5 border-2 border-gold-500 border-t-transparent rounded-full animate-spin" />}
+          </div>
+        )}
       </section>
 
       {/* AI mix result */}

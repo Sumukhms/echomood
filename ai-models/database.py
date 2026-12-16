@@ -130,24 +130,6 @@ class MongoManager:
             self.personal_tracks.insert_one(track_data)
         return True
 
-    # ── YouTube video cache ───────────────────────────────────────────────────
-    # Each song is looked up on YouTube once; the result (or "not found") is kept
-    # so later plays cost no API quota.
-
-    def get_cached_video(self, key):
-        doc = self.db["video_cache"].find_one({"key": key})
-        if doc:
-            doc.pop("_id", None)
-        return doc
-
-    def cache_video(self, key, video_id, title=""):
-        # replace_one+upsert works on both MongoDB and the Mongita fallback
-        self.db["video_cache"].replace_one(
-            {"key": key},
-            {"key": key, "video_id": video_id, "title": title, "checked_at": datetime.utcnow()},
-            upsert=True,
-        )
-
     def owns_vault_file(self, user_id, filename):
         path = f"/api/vault/stream/{filename}"
         for track in self.get_user_tracks(user_id):

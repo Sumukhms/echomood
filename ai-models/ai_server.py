@@ -1,6 +1,4 @@
 import os
-import re
-from datetime import datetime
 from bson import ObjectId
 import uuid
 import json
@@ -13,6 +11,7 @@ from flask import Flask, g, request, jsonify, send_from_directory, Response
 from flask_cors import CORS
 from werkzeug.middleware.proxy_fix import ProxyFix
 from account_auth import configure_account_auth
+from playback_catalog import PlaybackCatalog
 from database import MongoManager
 from music_recommender import RegionalMusicRecommender
 from voice_analyzer import VoiceEmotionAnalyzer
@@ -36,6 +35,10 @@ print("Booting up AI Brain...")
 recommender = RegionalMusicRecommender()
 db_manager = MongoManager()
 limiter = configure_account_auth(app, db_manager)
+# Full-song playback: YouTube matches cached in MongoDB within the daily API budget
+catalog = PlaybackCatalog(db_manager.db, lambda: os.getenv("YOUTUBE_API_KEY"))
+if os.getenv("DISABLE_YOUTUBE_PREFILL") != "1":
+    catalog.start_prefill()
 voice_analyzer = VoiceEmotionAnalyzer(device_id=None)
 face_analyzer = FacialEmotionAnalyzer()
 text_analyzer = ImprovedTextAnalyzer()
@@ -242,7 +245,7 @@ def analyze_voice():
 
     songs = recommender.get_recommendations(detected_mood, languages=user_languages, limit=6, skipped_tracks=skipped_tracks)
     explanation = generate_ai_explanation(detected_mood)
-    return jsonify({"status": "success", "detected_mood": detected_mood, "explanation": explanation, "tracks": songs})
+    return jsonify({"status": "success", "detected_mood": detected_mood, "explanation": explanation, "tracks": catalog.prepare(songs)})
 
 
 @app.route("/api/analyze/text", methods=["POST"])
@@ -269,7 +272,7 @@ def analyze_text():
 
     songs = recommender.get_recommendations(detected_mood, languages=user_languages, limit=6, skipped_tracks=skipped_tracks)
     explanation = generate_ai_explanation(detected_mood)
-    return jsonify({"status": "success", "detected_mood": detected_mood, "explanation": explanation, "tracks": songs})
+    return jsonify({"status": "success", "detected_mood": detected_mood, "explanation": explanation, "tracks": catalog.prepare(songs)})
 
 
 @app.route("/api/analyze/face", methods=["POST"])
@@ -299,7 +302,7 @@ def analyze_face():
 
     songs = recommender.get_recommendations(detected_mood, languages=user_languages, limit=6, skipped_tracks=skipped_tracks)
     explanation = generate_ai_explanation(detected_mood)
-    return jsonify({"status": "success", "detected_mood": detected_mood, "explanation": explanation, "tracks": songs})
+    return jsonify({"status": "success", "detected_mood": detected_mood, "explanation": explanation, "tracks": catalog.prepare(songs)})
 
 # ── feedback ──────────────────────────────────────────────────────────────────
 
@@ -565,7 +568,7 @@ def get_library_home():
     now = time.time()
     # Check cache expiration (1 min)
     if cache_key in HOME_CACHE and (now - HOME_CACHE[cache_key]["timestamp"]) < 60:
-        return jsonify({"success": True, "library": HOME_CACHE[cache_key]["library"]})
+        return jsonify({"success": True, "library": {name: catalog.prepare(tracks) for name, tracks in HOME_CACHE[cache_key]["library"].items()}})
         
     # Cache miss or expired: fetch user profile
     languages = []
@@ -781,7 +784,7 @@ def get_library_home():
         "timestamp": now
     }
     
-    return jsonify({"success": True, "library": library})
+    return jsonify({"success": True, "library": {name: catalog.prepare(tracks) for name, tracks in library.items()}})
 
 
 @app.route("/api/library/search", methods=["GET"])
@@ -792,48 +795,13 @@ def search_library():
     indian_langs = ['hindi', 'kannada', 'tamil', 'telugu', 'malayalam', 'punjabi', 'bengali', 'marathi', 'gujarati', 'urdu', 'bollywood', 'desi']
     country_code = "IN" if any(lang in query.lower() for lang in indian_langs) else "US"
     results = fetch_itunes_category(query, limit=50, country=country_code)
-    return jsonify({"success": True, "results": results, "query": query})
+    return jsonify({"success": True, "results": catalog.prepare(results), "query": query})
 
 
 # ── full-song playback via YouTube ──────────────────────────────────────────
 # Songs are matched to an embeddable YouTube video once and cached in MongoDB.
 # The YouTube Data API allows ~100 searches/day on the free quota, so the cache
 # (and the per-user limit below) is what keeps playback working at scale.
-
-VIDEO_NOT_FOUND_RETRY = 7 * 24 * 3600  # seconds before re-searching a miss
-
-
-def _video_cache_key(track, artist):
-    clean = lambda s: " ".join(re.sub(r"[^\w\s]", " ", s.casefold()).split())
-    return f"{clean(track)}|{clean(artist)}"
-
-
-def _search_youtube_video(track, artist):
-    """Return (video_id, title) or (None, "") if nothing playable; raises on quota/config errors."""
-    api_key = os.getenv("YOUTUBE_API_KEY")
-    if not api_key:
-        raise RuntimeError("not_configured")
-    res = requests.get(
-        "https://www.googleapis.com/youtube/v3/search",
-        params={
-            "part": "snippet",
-            "q": f"{track} {artist} audio".strip(),
-            "type": "video",
-            "videoEmbeddable": "true",
-            "videoSyndicated": "true",
-            "maxResults": 1,
-            "key": api_key,
-        },
-        timeout=8,
-    )
-    if res.status_code == 403:
-        raise RuntimeError("quota")
-    res.raise_for_status()
-    items = res.json().get("items", [])
-    if not items:
-        return None, ""
-    return items[0]["id"]["videoId"], items[0]["snippet"].get("title", "")
-
 
 @app.route("/api/music/resolve", methods=["GET"])
 @limiter.limit("120 per hour", key_func=lambda: g.username)
@@ -843,28 +811,10 @@ def resolve_music():
     if not track:
         return jsonify({"success": False, "error": "track is required"}), 400
 
-    key = _video_cache_key(track, artist)
-    cached = db_manager.get_cached_video(key)
-    if cached:
-        if cached.get("video_id"):
-            return jsonify({"success": True, "video_id": cached["video_id"], "cached": True})
-        checked = cached.get("checked_at")
-        if checked and (datetime.utcnow() - checked).total_seconds() < VIDEO_NOT_FOUND_RETRY:
-            return jsonify({"success": False, "reason": "not_found"})
-
-    try:
-        video_id, title = _search_youtube_video(track, artist)
-    except RuntimeError as e:
-        # Quota exhausted or key missing: don't cache, the client falls back to the preview
-        return jsonify({"success": False, "reason": str(e)})
-    except Exception as e:
-        print(f"YouTube search failed for '{track}' / '{artist}': {e}")
-        return jsonify({"success": False, "reason": "error"})
-
-    db_manager.cache_video(key, video_id, title)
-    if not video_id:
-        return jsonify({"success": False, "reason": "not_found"})
-    return jsonify({"success": True, "video_id": video_id, "cached": False})
+    result = catalog.resolve(track, artist)
+    if result.get("video_id"):
+        return jsonify({"success": True, **result})
+    return jsonify({"success": False, **result})
 
 
 # ── lyrics ────────────────────────────────────────────────────────────────────
@@ -976,7 +926,7 @@ def generate_ai_playlist():
         "playlist_id": str(playlist_id), 
         "mood": detected_mood,
         "cover_url": cover_url,
-        "tracks": songs
+        "tracks": catalog.prepare(songs)
     })
 
 
@@ -1086,7 +1036,7 @@ def next_radio_tracks():
     # Ensure languages are respected regardless of the seed track's source
         
     songs = recommender.get_recommendations(seed_mood, languages=user_languages, limit=5, skipped_tracks=skipped_tracks)
-    return jsonify({"success": True, "tracks": songs})
+    return jsonify({"success": True, "tracks": catalog.prepare(songs)})
 
 
 # ── party sessions ──────────────────────────────────────────────────────────────
@@ -1183,7 +1133,7 @@ def dj_next():
     else:
         songs = recommender.get_recommendations(mood, languages=languages, limit=8, skipped_tracks=skipped_tracks)
         
-    return jsonify({"success": True, "mood": mood, "tracks": songs})
+    return jsonify({"success": True, "mood": mood, "tracks": catalog.prepare(songs)})
 
 import string
 
