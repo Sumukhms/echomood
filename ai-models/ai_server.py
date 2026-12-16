@@ -1,3 +1,11 @@
+from datetime import datetime, timezone
+import mimetypes
+from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
+
+from gridfs.errors import GridFSError
+from pymongo.errors import PyMongoError
+from werkzeug.utils import secure_filename
 import os
 from bson import ObjectId
 import uuid
@@ -79,32 +87,47 @@ def index():
 
 # ── Proxy ───────────────────────────────────────────────────────────────────
 
-@app.route("/api/proxy/audio", methods=["GET"])
+PREVIEW_HOSTS = {
+    "audio-ssl.itunes.apple.com",
+    "audio.itunes.apple.com",
+    "audio-ssl.mzstatic.com",
+    "jiotunepreview.jio.com",
+}
+
+
+@app.get("/api/proxy/audio")
 def proxy_audio():
-    url = request.args.get("url")
-    if not url:
-        return jsonify({"success": False, "message": "URL required"}), 400
-    if not url.startswith(("http://", "https://")):
-        return jsonify({"success": False, "message": "Invalid URL"}), 400
+    url = request.args.get("url", "")
     try:
-        # Forward Range so the browser can seek; without it, seeking restarts the track
-        upstream_headers = {}
-        if request.headers.get("Range"):
-            upstream_headers["Range"] = request.headers["Range"]
-        r = requests.get(url, stream=True, headers=upstream_headers, timeout=15)
-        headers = {
-            "Content-Type": r.headers.get("Content-Type", "audio/mpeg"),
-            "Access-Control-Allow-Origin": "*",
-            "Accept-Ranges": "bytes"
-        }
-        if r.headers.get("Content-Range"):
-            headers["Content-Range"] = r.headers["Content-Range"]
-        # requests transparently decodes gzip etc., so the upstream length is only valid if unencoded
-        if r.headers.get("Content-Length") and not r.headers.get("Content-Encoding"):
-            headers["Content-Length"] = r.headers["Content-Length"]
-        return Response(r.iter_content(chunk_size=1024 * 64), headers=headers, status=r.status_code)
-    except Exception as e:
-        return str(e), 500
+        target = urlsplit(url)
+    except ValueError:
+        return jsonify(message="Invalid preview URL"), 400
+    if target.scheme != "https" or target.netloc.lower() not in PREVIEW_HOSTS:
+        return jsonify(message="Unsupported preview host"), 403
+
+    headers = {"Accept-Encoding": "identity"}
+    if request.headers.get("Range"):
+        headers["Range"] = request.headers["Range"]
+    try:
+        upstream = requests.get(url, stream=True, headers=headers, timeout=(4, 15), allow_redirects=False)
+    except requests.RequestException:
+        return jsonify(message="Preview unavailable"), 502
+
+    mime = upstream.headers.get("Content-Type", "").split(";")[0].lower()
+    if upstream.status_code not in (200, 206) or not mime.startswith("audio/"):
+        upstream.close()
+        return jsonify(message="Preview unavailable"), 416 if upstream.status_code == 416 else 502
+
+    response = Response(upstream.iter_content(65536), status=upstream.status_code, mimetype=mime)
+    response.call_on_close(upstream.close)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    for name in ("Content-Range", "Accept-Ranges", "Content-Length"):
+        if name == "Content-Length" and upstream.headers.get("Content-Encoding"):
+            continue
+        if name in upstream.headers:
+            response.headers[name] = upstream.headers[name]
+    return response
+
 
 # ── profile ───────────────────────────────────────────────────────────────────
 
@@ -124,8 +147,7 @@ def update_profile():
     db_manager.update_user_profile(username, preferences, is_public)
     
     # Invalidate cached library for this user
-    if username in HOME_CACHE:
-        del HOME_CACHE[username]
+    HOME_CACHE.pop(username, None)
         
     return jsonify({"success": True})
 
@@ -333,6 +355,9 @@ def get_mood_history_route():
 
 @app.route("/api/vault/upload", methods=["POST"])
 def upload_to_vault():
+    if db_manager.vault is None:
+        return jsonify(error="Vault uploads require a MongoDB connection."), 503
+    request.max_content_length = 50 * 1024 * 1024
     if "audio" not in request.files:
         return jsonify({"error": "No audio file provided"}), 400
 
@@ -343,19 +368,32 @@ def upload_to_vault():
     username = g.username
 
 
-    ext = audio_file.filename.rsplit(".", 1)[-1] if "." in audio_file.filename else "mp3"
+    ext = secure_filename(audio_file.filename or "").rpartition(".")[2].lower()
+    if ext not in {"mp3", "wav", "m4a", "aac", "ogg", "flac", "opus", "webm"}:
+        return jsonify(error="Unsupported audio format."), 415
     unique_filename = f"{uuid.uuid4().hex}.{ext}"
-    filepath = os.path.join(app.config["VAULT_FOLDER"], unique_filename)
-    audio_file.save(filepath)
-
     file_url = f"/api/vault/stream/{unique_filename}"
     mood_list = [m.strip().lower() for m in moods.split(",") if m.strip()]
-    
-    # Run the acoustic mood analyzer
-    detected_tags = audio_tagger.analyze_audio_mood(filepath)
-    combined_tags = list(set(mood_list + detected_tags))
-    
-    db_manager.add_personal_track(username, track_name, artist_name, file_url, combined_tags)
+    with TemporaryDirectory(dir=app.config["UPLOAD_FOLDER"]) as folder:
+        filepath = os.path.join(folder, unique_filename)
+        audio_file.save(filepath)
+        detected_tags = audio_tagger.analyze_audio_mood(filepath)
+        if detected_tags is None:
+            return jsonify(error="Choose a readable, nonempty audio file."), 415
+        metadata = {
+            "user_id": username,
+            "track_name": track_name,
+            "artist_name": artist_name,
+            "file_url": file_url,
+            "mood_tags": sorted(set(mood_list + detected_tags)),
+            "is_external": False,
+            "uploaded_at": datetime.now(timezone.utc),
+        }
+        try:
+            with open(filepath, "rb") as source:
+                db_manager.store_vault_audio(source, unique_filename, metadata)
+        except (GridFSError, PyMongoError):
+            return jsonify(error="Vault storage unavailable. Please retry."), 503
 
     return jsonify({
         "success": True, 
@@ -367,6 +405,14 @@ def upload_to_vault():
 
 @app.route("/api/vault/stream/<filename>")
 def stream_vault_audio(filename):
+    audio = db_manager.open_vault_audio(g.username, filename)
+    if audio is not None:
+        mime = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        response = Response(iter(lambda: audio.read(65536), b""), mimetype=mime)
+        response.content_length = audio.length
+        response.headers.set("Content-Disposition", "attachment", filename=filename)
+        response.call_on_close(audio.close)
+        return response
     if not db_manager.owns_vault_file(g.username, filename):
         return jsonify(error="Track not found"), 404
     return send_from_directory(app.config["VAULT_FOLDER"], filename, as_attachment=True)
@@ -551,8 +597,9 @@ def get_library_home():
     
     now = time.time()
     # Check cache expiration (1 min)
-    if cache_key in HOME_CACHE and (now - HOME_CACHE[cache_key]["timestamp"]) < 60:
-        return jsonify({"success": True, "library": {name: catalog.prepare(tracks) for name, tracks in HOME_CACHE[cache_key]["library"].items()}})
+    cached = HOME_CACHE.get(cache_key)
+    if cached and now - cached["timestamp"] < 60:
+        return jsonify({"success": True, "library": {name: catalog.prepare(tracks) for name, tracks in cached["library"].items()}})
         
     # Cache miss or expired: fetch user profile
     languages = []

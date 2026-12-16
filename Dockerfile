@@ -20,4 +20,4 @@ COPY ai-models/ /app/
 EXPOSE 7860
 
 # Run the Flask API using Gunicorn
-CMD ["gunicorn", "-b", "0.0.0.0:7860", "-w", "1", "--timeout", "120", "ai_server:app"]
+CMD ["gunicorn", "--threads", "8", "-b", "0.0.0.0:7860", "-w", "1", "--timeout", "120", "ai_server:app"]

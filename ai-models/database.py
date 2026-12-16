@@ -1,3 +1,4 @@
+from gridfs import GridFS
 import os
 import secrets
 from threading import Lock
@@ -20,6 +21,8 @@ class MongoManager:
             self.client.server_info()
             print("MongoDB Connected Successfully!")
         except Exception as e:
+            if os.getenv("MONGO_URI"):
+                raise RuntimeError("Configured MongoDB is unavailable") from e
             print(f"MongoDB Connection Failed: {e}")
             print("Falling back to LOCAL PERSISTENT database (Mongita). Data will be saved locally!")
             from mongita import MongitaClientDisk
@@ -34,7 +37,10 @@ class MongoManager:
         self.favorites = self.db["favorites"]
         self.feedback = self.db["feedback"]
         self.registration_lock = Lock()
+        self.vault = None
         if isinstance(self.client, MongoClient):
+            self.vault = GridFS(self.db, collection="vault_audio")
+            self.db["vault_audio.files"].create_index("metadata.user_id")
             self.users.create_index("username", unique=True)
 
     # ── auth ──────────────────────────────────────────────────────────────────
@@ -94,6 +100,15 @@ class MongoManager:
 
     # ── personal vault ────────────────────────────────────────────────────────
 
+    def store_vault_audio(self, source, filename, metadata):
+        # GridFS publishes the file document and its track metadata after the last chunk.
+        self.vault.put(source, _id=filename, filename=filename, metadata=metadata)
+
+    def open_vault_audio(self, username, filename):
+        if self.vault is None:
+            return None
+        return self.vault.find_one({"_id": filename, "metadata.user_id": username})
+
     def add_personal_track(self, user_id, track_name, artist_name, file_url,
                            mood_tags, is_external=False):
         self.personal_tracks.insert_one({
@@ -109,7 +124,7 @@ class MongoManager:
 
     def owns_vault_file(self, user_id, filename):
         path = f"/api/vault/stream/{filename}"
-        for track in self.get_user_tracks(user_id):
+        for track in self.personal_tracks.find({"user_id": user_id}):
             # Only uploaded tracks omit cover_url. Saved catalog URLs cannot grant access.
             if "cover_url" not in track and urlsplit(track["file_url"]).path == path:
                 return True
@@ -117,7 +132,11 @@ class MongoManager:
 
     def get_user_tracks(self, user_id):
         tracks = self.personal_tracks.find({"user_id": user_id})
-        return [{key: value for key, value in track.items() if key != "_id"} for track in tracks]
+        results = [{key: value for key, value in track.items() if key != "_id"} for track in tracks]
+        if self.vault is not None:
+            files = self.db["vault_audio.files"].find({"metadata.user_id": user_id}, {"metadata": 1})
+            results.extend(doc["metadata"] for doc in files)
+        return results
 
     # ── global library ────────────────────────────────────────────────────────
 

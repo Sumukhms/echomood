@@ -14,11 +14,14 @@ def analyze_audio_mood(file_path):
 
     try:
         # Load audio (downsample to 22050Hz, mono, load first 30 seconds for speed)
-        y, sr = librosa.load(file_path, sr=22050, mono=True, duration=30)
+        try:
+            y, sr = librosa.load(file_path, sr=22050, mono=True, duration=30)
+        except Exception:
+            return None
         
         if len(y) == 0:
             print("[AudioTagger] Empty audio file.")
-            return ["calm"]
+            return None
 
         # 1. Compute Tempo (BPM)
         onset_env = librosa.onset.onset_strength(y=y, sr=sr)

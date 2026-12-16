@@ -6,7 +6,7 @@ services:
     container_name: echomood-mongodb
     restart: unless-stopped
     ports:
-      - "27017:27017"
+      - "127.0.0.1:27017:27017"
     volumes:
       - mongodb_data:/data/db
 
@@ -17,7 +17,7 @@ services:
     container_name: echomood-backend
     restart: unless-stopped
     ports:
-      - "5000:5000"
+      - "5000:7860"
     environment:
       - MONGO_URI=mongodb://mongodb:27017/echomood_db
       - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET in the environment or .env file}

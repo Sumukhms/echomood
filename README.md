@@ -84,6 +84,12 @@ EchoMood was built from the ground up for speed, aesthetics, and scalable AI int
 
 *Designed and developed as a next-generation auditory experience.*
 
+## Vault storage
+
+Set `MONGO_URI` to a persistent MongoDB deployment before starting the backend. The database user needs read, write and index creation access in `echomood_db`. New uploads use GridFS collections `vault_audio.files` and `vault_audio.chunks`. Back up both together. The request limit is 50 MiB including form fields. Audio analysis uses a temporary file that is removed after the request.
+
+A configured MongoDB outage stops startup so the server cannot silently switch account databases. Local development without MongoDB uses Mongita and disables uploads. Older uploads still require their original files on disk.
+
 ## Account security configuration
 
 Generate a server-only signing secret with `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Set `JWT_SECRET` in the backend environment. For local Python runs, use `ai-models/.env`. For Docker Compose, use the project-root `.env`. For Hugging Face Spaces, add it as a Space secret. Keep the same secret across API workers and restarts.
