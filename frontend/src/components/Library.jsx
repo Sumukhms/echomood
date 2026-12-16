@@ -172,7 +172,7 @@ export default function Library({ currentUser, onPlayTrack }) {
   const renderTrackCard = (track, trackList, idx) => (
     <div key={idx} className="group flex items-center p-3 bg-white/5 hover:bg-white/10 rounded-lg cursor-pointer transition-colors shadow-sm hover:shadow-[0_0_20px_rgba(234,179,8,0.15)]" onClick={() => onPlayTrack(track, trackList)}>
       <div className="relative w-14 h-14 shrink-0">
-        <img src={track.cover_url || '/placeholder.jpg'} alt="cover" className="w-full h-full object-cover rounded shadow-md bg-zinc-800" />
+        <img src={track.cover_url || '/logo.png'} alt="cover" className="w-full h-full object-cover rounded shadow-md bg-zinc-800" />
         <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center rounded transition-opacity">
           <span className="text-white text-lg ml-1">▶</span>
         </div>
@@ -208,7 +208,7 @@ export default function Library({ currentUser, onPlayTrack }) {
                       text: `Check out this playlist I'm vibing to!`,
                       url: shareUrl
                     });
-                  } catch (e) {}
+                  } catch { /* share cancelled */ }
                 } else {
                   navigator.clipboard.writeText(shareUrl);
                   alert("Playlist link copied!");
@@ -315,8 +315,8 @@ export default function Library({ currentUser, onPlayTrack }) {
               <div 
                 key={idx}
                 draggable
-                onDragStart={(e) => (dragItem.current = idx)}
-                onDragEnter={(e) => (dragOverItem.current = idx)}
+                onDragStart={() => (dragItem.current = idx)}
+                onDragEnter={() => (dragOverItem.current = idx)}
                 onDragEnd={handleDragSort}
                 onDragOver={(e) => e.preventDefault()}
                 onClick={() => onPlayTrack(track, tracks)}
@@ -330,7 +330,7 @@ export default function Library({ currentUser, onPlayTrack }) {
                   ▶
                 </div>
                 
-                <img src={track.cover_url || '/placeholder.jpg'} alt="cover" className="w-12 h-12 object-cover rounded mr-4 bg-zinc-800 pointer-events-none" />
+                <img src={track.cover_url || '/logo.png'} alt="cover" className="w-12 h-12 object-cover rounded mr-4 bg-zinc-800 pointer-events-none" />
                 
                 <div className="flex-grow flex-shrink min-w-0 flex items-center justify-between">
                   <div className="flex-1 min-w-0">
@@ -475,7 +475,7 @@ export default function Library({ currentUser, onPlayTrack }) {
                         <div className="space-y-2 mt-4 hidden sm:block">
                           {pl.tracks.slice(0, 5).map((track, idx) => (
                             <div key={idx} className="flex items-center gap-3 p-2 rounded">
-                              <img src={track.cover_url || '/placeholder.jpg'} alt="" className="w-8 h-8 rounded object-cover" />
+                              <img src={track.cover_url || '/logo.png'} alt="" className="w-8 h-8 rounded object-cover" />
                               <div className="truncate flex-1">
                                 <p className="text-sm text-white truncate">{track.track_name}</p>
                                 <p className="text-xs text-zinc-400 truncate">{track.artist_name}</p>

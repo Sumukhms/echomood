@@ -21,6 +21,10 @@ const apiBaseUrl = import.meta.env.VITE_API_BASE_URL ||
     ? 'http://localhost:5000' 
     : 'https://sumukh25-echomood-api.hf.space');
 
+// Repeat-one, or repeat-all with a single track: replay the current song instead of advancing
+const shouldRestartCurrent = (repeatMode, queueLength) =>
+  repeatMode === 2 || (repeatMode === 1 && queueLength <= 1);
+
 export default function GlobalPlayer({
   queue,
   currentTrackIndex,
@@ -51,7 +55,7 @@ export default function GlobalPlayer({
   const animationRef = useRef(null);
 
 
-  const [is8DEnabled, setIs8DEnabled] = useState(false);
+  const [is8DEnabled] = useState(false); // no UI toggle yet
   const lyricColorRef = useRef("#d4af37");
 
   // New features state
@@ -95,6 +99,13 @@ export default function GlobalPlayer({
   const isExternal = isYouTube(resolvedUrl);
 
   const ytPlayerRef = useRef(null);
+  // Set once the current track has been advanced early (gapless), reset on track change
+  const advanceTriggeredRef = useRef(false);
+  // Latest props for long-lived YouTube player callbacks (which are created once per video)
+  const latestRef = useRef({ playNext, repeatMode, queueLength: queue.length });
+  useEffect(() => {
+    latestRef.current = { playNext, repeatMode, queueLength: queue.length };
+  });
 
   // Web Audio API refs for Equalizer and Spatializer
   const audioCtxRef = useRef(null);
@@ -145,6 +156,8 @@ export default function GlobalPlayer({
   useEffect(() => {
     if (sleepTimer === null) return;
     if (sleepTimer <= 0) {
+      // isPlaying=false only pauses the <audio> element; the YouTube player must be paused explicitly
+      ytPlayerRef.current?.pauseVideo?.();
       setIsPlaying(false);
       setSleepTimer(null);
       return;
@@ -288,17 +301,22 @@ export default function GlobalPlayer({
                 setDuration(event.target.getDuration());
                 try {
                   // Handle gapless crossfade simulation for YouTube
-                  if (event.target.getDuration() > 10 && event.target.getDuration() - event.target.getCurrentTime() < 2 && queue.length > 1) {
-                    playNext();
+                  const { playNext: next, repeatMode: rm, queueLength } = latestRef.current;
+                  if (!advanceTriggeredRef.current && rm !== 2 && queueLength > 1 &&
+                      event.target.getDuration() > 10 && event.target.getDuration() - event.target.getCurrentTime() < 2) {
+                    advanceTriggeredRef.current = true;
+                    next();
                   }
-                } catch { }
+                } catch { /* player not ready */ }
               } else if (event.data === window.YT.PlayerState.ENDED) {
-                if (repeatMode === 2) {
+                if (advanceTriggeredRef.current) return;
+                const { playNext: next, repeatMode: rm, queueLength } = latestRef.current;
+                if (shouldRestartCurrent(rm, queueLength)) {
                   event.target.seekTo(0);
                   event.target.playVideo();
                 } else {
                   setIsPlaying(false);
-                  playNext();
+                  next();
                 }
               } else if (event.data === window.YT.PlayerState.PAUSED) {
                 setIsPlaying(false);
@@ -354,7 +372,7 @@ export default function GlobalPlayer({
 
   // When track changes: resolve full song link from YouTube if it's a preview
   useEffect(() => {
-
+    advanceTriggeredRef.current = false;
     if (!trackUrl) return;
 
     if (isPreviewUrl(trackUrl) && currentTrack?.track_name) {
@@ -803,17 +821,21 @@ export default function GlobalPlayer({
           const newTime = e.currentTarget.currentTime || 0;
           setCurrentTime(newTime);
           const dur = e.currentTarget.duration;
-          if (dur > 10 && dur - newTime < 2) {
-            // Gapless playback simulation
-            if (currentTrackIndex < queue.length - 1 || repeatMode !== 0) {
-              const evt = new Event('ended');
-              e.currentTarget.dispatchEvent(evt);
-              e.currentTarget.pause();
-            }
+          // Gapless playback simulation: advance ~2s early, exactly once per track.
+          // Repeat-one and single-track queues are left to the natural `ended` event.
+          if (
+            !advanceTriggeredRef.current &&
+            dur > 10 && dur - newTime < 2 &&
+            repeatMode !== 2 && queue.length > 1 &&
+            (currentTrackIndex < queue.length - 1 || repeatMode === 1)
+          ) {
+            advanceTriggeredRef.current = true;
+            playNext();
           }
         }}
         onEnded={() => {
-          if (repeatMode === 2) {
+          if (advanceTriggeredRef.current) return; // already advanced early
+          if (shouldRestartCurrent(repeatMode, queue.length)) {
             audioRef.current.currentTime = 0;
             audioRef.current.play().catch(e => console.log(e));
           } else {
@@ -838,7 +860,7 @@ export default function GlobalPlayer({
             {/* Artwork */}
             {currentTrack && (
               <img 
-                src={currentTrack.cover_url || '/placeholder.jpg'} 
+                src={currentTrack.cover_url || '/logo.png'} 
                 className={`w-64 h-64 sm:w-80 sm:h-80 object-cover rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.5)] mb-6 transition-all duration-300 ${showLyrics ? 'hidden md:block' : 'block'}`}
                 alt="cover"
               />
@@ -976,7 +998,7 @@ export default function GlobalPlayer({
                         text: `I'm listening to ${currentTrack.track_name} on EchoMood!`,
                         url: shareUrl
                       });
-                    } catch (e) {}
+                    } catch { /* share cancelled */ }
                   } else {
                     navigator.clipboard.writeText(shareUrl);
                     alert("Song link copied to clipboard!");
@@ -1070,7 +1092,7 @@ export default function GlobalPlayer({
                 onClick={() => setIsFullScreen(true)}
               >
                 <img 
-                  src={currentTrack?.cover_url || '/placeholder.jpg'} 
+                  src={currentTrack?.cover_url || '/logo.png'} 
                   alt="cover" 
                   className="w-10 h-10 rounded object-cover shadow-sm bg-zinc-900 shrink-0"
                 />
@@ -1114,7 +1136,7 @@ export default function GlobalPlayer({
               {/* Left Column: Cover art, Title, Artist, Like */}
               <div className="flex items-center gap-3 w-64 min-w-0">
                 <img 
-                  src={currentTrack?.cover_url || '/placeholder.jpg'} 
+                  src={currentTrack?.cover_url || '/logo.png'} 
                   alt="cover" 
                   className="w-12 h-12 rounded-md object-cover cursor-pointer hover:opacity-80 transition-opacity shrink-0"
                   onClick={() => setIsFullScreen(true)}

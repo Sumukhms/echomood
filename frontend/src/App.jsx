@@ -1,7 +1,5 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import axios from "axios";
-import UnifiedAIPanel from "./components/UnifiedAIPanel";
-import SongCard from "./components/SongCard";
 import Onboarding from "./components/Onboarding";
 import VaultUpload from "./components/VaultUpload";
 import VaultGallery from "./components/VaultGallery";
@@ -34,22 +32,12 @@ const getMoodBackground = (mood) => {
   }
 };
 
-function EmptyState({ message, hint }) {
-  return (
-    <div className="p-10 text-center border rounded-2xl border-white/10 bg-white/5 backdrop-blur-md">
-      <p className="text-sm text-zinc-300">{message}</p>
-      {hint && <p className="text-xs text-zinc-500 mt-2">{hint}</p>}
-    </div>
-  );
-}
-
 export default function App() {
   const [systemActive, setSystemActive] = useState(false);
   const [detectedMood, setDetectedMood] = useState(null);
-  const [recommendedTracks, setRecommendedTracks] = useState([]);
   const [aiExplanation, setAiExplanation] = useState(null);
   const [activeTab, setActiveTab] = useState("home");
-  const [isDjVoiceEnabled, setIsDjVoiceEnabled] = useState(true);
+  const [isDjVoiceEnabled] = useState(true);
   
   const [userProfile, setUserProfile] = useState(null);
   const [currentUser, setCurrentUser] = useState(() => {
@@ -159,8 +147,8 @@ export default function App() {
         // User is logged in and has profile — play immediately
         axios.get(`http://localhost:5000/api/library/search?q=${encodeURIComponent(playQuery)}&username=${currentUser.username}`)
           .then(res => {
-            if (res.data.success && res.data.tracks?.length > 0) {
-              setQueue([normaliseTrack(res.data.tracks[0])]);
+            if (res.data.success && res.data.results?.length > 0) {
+              setQueue([normaliseTrack(res.data.results[0])]);
               setCurrentTrackIndex(0);
             }
           })
@@ -177,8 +165,8 @@ export default function App() {
     if (pendingPlay && currentUser?.username && systemActive === true) {
       axios.get(`http://localhost:5000/api/library/search?q=${encodeURIComponent(pendingPlay)}&username=${currentUser.username}`)
         .then(res => {
-          if (res.data.success && res.data.tracks?.length > 0) {
-            setQueue([normaliseTrack(res.data.tracks[0])]);
+          if (res.data.success && res.data.results?.length > 0) {
+            setQueue([normaliseTrack(res.data.results[0])]);
             setCurrentTrackIndex(0);
           }
         })
@@ -215,6 +203,7 @@ export default function App() {
     setQueue(trackList.map(normaliseTrack));
     setCurrentTrackIndex(safeIndex);
     setIsEndlessSession(!!options.isEndless);
+    setSessionMood(options.seedMood || null);
   };
 
   const playNext = async () => {
@@ -278,9 +267,8 @@ export default function App() {
     setActiveTab("ai-dj");
   };
 
-  const handleMoodDetected = (mood, tracks, explanation) => {
+  const handleMoodDetected = (mood, _tracks, explanation) => {
     setDetectedMood(mood);
-    setRecommendedTracks(tracks);
     setAiExplanation(explanation);
   };
 
@@ -352,7 +340,7 @@ export default function App() {
               }));
             }
           }
-        } catch (_) {
+        } catch {
           syncFailCount.current += 1;
           if (syncFailCount.current >= 5) {
             if (partySyncRef.current) clearInterval(partySyncRef.current);
@@ -446,7 +434,7 @@ export default function App() {
         setPartyGuests([]);
         setPartyQueue([]);
       }
-    } catch (err) {
+    } catch {
       setPartyError("Failed to create party.");
     } finally {
       setPartyLoading(false);
@@ -483,6 +471,8 @@ export default function App() {
     setIsHost(false);
     setPartyGuests([]);
     setPartyQueue([]);
+    setPartyMessages([]);
+    setPartyNowPlaying(null);
     setPartyError("");
   };
 
@@ -490,11 +480,14 @@ export default function App() {
     if (!trackToRequest || !partyCode) return;
     setRequestLoading(true);
     try {
-      await axios.post("http://localhost:5000/api/party/add", {
+      const res = await axios.post("http://localhost:5000/api/party/add", {
         code: partyCode,
         track: trackToRequest
       });
-      syncParty(); // Refresh queue immediately
+      // Refresh queue immediately from the server's response
+      if (res.data?.success && Array.isArray(res.data.queue)) {
+        setPartyQueue(res.data.queue);
+      }
     } catch (err) {
       console.error("Song request failed:", err);
       setPartyError("Failed to add song.");
@@ -550,7 +543,7 @@ export default function App() {
     }
   };
 
-  const playFromPartyQueue = (track, index) => {
+  const playFromPartyQueue = (track) => {
     handlePlay(track, partyQueue);
   };
 
@@ -859,7 +852,7 @@ export default function App() {
                         Syncing with Host
                       </p>
                       <div className="flex items-center relative z-10">
-                        <img src={partyNowPlaying.cover_url || '/placeholder.jpg'} alt="Now playing" className="w-16 h-16 rounded-xl object-cover shadow-[0_4px_15px_rgba(0,0,0,0.5)] mr-4" />
+                        <img src={partyNowPlaying.cover_url || '/logo.png'} alt="Now playing" className="w-16 h-16 rounded-xl object-cover shadow-[0_4px_15px_rgba(0,0,0,0.5)] mr-4" />
                         <div className="flex-1 min-w-0">
                           <p className="text-lg font-bold text-white truncate drop-shadow-md">{partyNowPlaying.track_name}</p>
                           <p className="text-sm text-zinc-400 truncate">{partyNowPlaying.artist_name}</p>
@@ -899,7 +892,7 @@ export default function App() {
                             className="w-full flex items-center p-2 rounded-xl hover:bg-white/10 transition-colors text-left group"
                             onClick={() => requestSong(track)}
                           >
-                            <img src={track.cover_url || '/placeholder.jpg'} alt="" className="w-12 h-12 rounded-lg object-cover mr-3 shadow-md" />
+                            <img src={track.cover_url || '/logo.png'} alt="" className="w-12 h-12 rounded-lg object-cover mr-3 shadow-md" />
                             <div className="flex-1 min-w-0">
                               <p className="text-sm text-white truncate font-medium group-hover:text-purple-300 transition-colors">{track.track_name}</p>
                               <p className="text-xs text-zinc-400 truncate">{track.artist_name}</p>
@@ -924,13 +917,13 @@ export default function App() {
                             className="flex items-center p-2.5 bg-white/5 border border-transparent rounded-xl hover:bg-white/10 hover:border-white/10 transition-all group"
                           >
                             <img
-                              src={track.cover_url || '/placeholder.jpg'}
+                              src={track.cover_url || '/logo.png'}
                               alt="cover"
                               className="w-10 h-10 rounded-lg object-cover mr-3 shadow-sm"
                             />
                             <div
                               className="flex-1 min-w-0 cursor-pointer"
-                              onClick={() => playFromPartyQueue(track, idx)}
+                              onClick={() => playFromPartyQueue(track)}
                             >
                               <p className="text-sm text-white truncate font-medium group-hover:text-gold-400 transition-colors">{track.track_name}</p>
                               <p className="text-[10px] text-zinc-500 truncate uppercase tracking-wider">{track.artist_name}</p>
@@ -1160,7 +1153,7 @@ export default function App() {
 
               {/* Panels — all mounted, visibility toggled to preserve state */}
               <div className={activeTab === "home" ? "block" : "hidden"}>
-                <Home currentUser={currentUser} userProfile={userProfile} onPlayTrack={handlePlay} />
+                <Home currentUser={currentUser} userProfile={userProfile} onPlayTrack={handlePlay} onMoodDetected={handleMoodDetected} />
               </div>
 
               <div className={activeTab === "profile" ? "block" : "hidden"}>

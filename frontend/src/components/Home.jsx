@@ -19,13 +19,11 @@ const getVibeGradient = (mood) => {
   }
 };
 
-export default function Home({ currentUser, userProfile, onPlayTrack }) {
+export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDetected }) {
   const [libraryData, setLibraryData] = useState({});
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
   // Tool Toggles
-  const [showAiTools, setShowAiTools] = useState(false);
-  const [showImporter, setShowImporter] = useState(false);
   const [showAiModal, setShowAiModal] = useState(false);
   const [searchResults, setSearchResults] = useState([]);
   const [searchQuery, setSearchQuery] = useState("");
@@ -294,11 +292,6 @@ export default function Home({ currentUser, userProfile, onPlayTrack }) {
     );
   };
 
-  const renderShelf = (categoryName, tracks) => {
-    // Deprecated: We now render all categories as MixCards (Playlist view)
-    return null;
-  };
-
   const isFeatured = (name) => name.startsWith("Your Daily Mix") || name.startsWith("This Is") || name === "Decade Throwbacks";
   const featuredMixes = Object.entries(libraryData).filter(([name]) => isFeatured(name));
   const regularShelves = Object.entries(libraryData).filter(([name]) => !isFeatured(name) && name !== "Popular Artists");
@@ -318,8 +311,9 @@ export default function Home({ currentUser, userProfile, onPlayTrack }) {
     const seen = new Set();
     const finalPicks = [];
     for (let t of shuffled) {
-      if (!seen.has(t.track_name.toLowerCase())) {
-        seen.add(t.track_name.toLowerCase());
+      const key = (t?.track_name || "").toLowerCase();
+      if (key && !seen.has(key)) {
+        seen.add(key);
         finalPicks.push(t);
         if (finalPicks.length === 200) break;
       }
@@ -377,7 +371,7 @@ export default function Home({ currentUser, userProfile, onPlayTrack }) {
                     text: `Check out this playlist I'm vibing to!`,
                     url: shareUrl
                   });
-                } catch (e) {}
+                } catch { /* share cancelled */ }
               } else {
                 navigator.clipboard.writeText(shareUrl);
                 alert("Playlist link copied!");
@@ -432,7 +426,7 @@ export default function Home({ currentUser, userProfile, onPlayTrack }) {
                 ▶
               </div>
               
-              <img src={track.cover_url || '/placeholder.jpg'} alt="cover" className="w-12 h-12 object-cover rounded mr-4 bg-zinc-800" />
+              <img src={track.cover_url || '/logo.png'} alt="cover" className="w-12 h-12 object-cover rounded mr-4 bg-zinc-800" />
               
               <div className="flex-1">
                 <p className="text-sm sm:text-base text-white font-medium group-hover:text-gold-400 transition-colors line-clamp-1">{track.track_name}</p>
@@ -494,6 +488,8 @@ export default function Home({ currentUser, userProfile, onPlayTrack }) {
               onAnalyzeComplete={(mood, tracks, explanation) => {
                 setShowAiModal(false);
                 handleMoodDetected(mood, tracks, explanation);
+                // Let App update the mood background and speak the DJ explanation
+                onMoodDetected?.(mood, tracks, explanation);
               }}
             />
           </div>
@@ -631,7 +627,7 @@ export default function Home({ currentUser, userProfile, onPlayTrack }) {
                         ▶
                       </div>
                       <div className="relative w-12 h-12 sm:w-14 sm:h-14 shrink-0 shadow-md">
-                        <img src={track.cover_url || '/placeholder.jpg'} alt="cover" className="w-full h-full object-cover rounded-md bg-zinc-800" />
+                        <img src={track.cover_url || '/logo.png'} alt="cover" className="w-full h-full object-cover rounded-md bg-zinc-800" />
                         <div className="absolute inset-0 bg-black/20 group-hover:bg-black/0 transition-colors rounded-md" />
                       </div>
                       <div className="ml-4 flex-1 overflow-hidden min-w-0 pr-4">

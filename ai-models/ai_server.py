@@ -8,6 +8,7 @@ import requests
 import concurrent.futures
 from flask import Flask, request, jsonify, send_from_directory, Response
 from flask_cors import CORS
+from werkzeug.middleware.proxy_fix import ProxyFix
 from database import MongoManager
 from music_recommender import RegionalMusicRecommender
 from voice_analyzer import VoiceEmotionAnalyzer
@@ -16,6 +17,9 @@ from text_analyzer import ImprovedTextAnalyzer
 import audio_tagger
 
 app = Flask(__name__)
+# Behind Hugging Face / nginx TLS termination: trust X-Forwarded-Proto/Host so
+# request.host_url is https:// (vault stream URLs would otherwise be blocked as mixed content)
+app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
 app.config["JSON_SORT_KEYS"] = False
 CORS(app)
 
@@ -110,13 +114,24 @@ def proxy_audio():
     url = request.args.get("url")
     if not url:
         return jsonify({"success": False, "message": "URL required"}), 400
+    if not url.startswith(("http://", "https://")):
+        return jsonify({"success": False, "message": "Invalid URL"}), 400
     try:
-        r = requests.get(url, stream=True)
+        # Forward Range so the browser can seek; without it, seeking restarts the track
+        upstream_headers = {}
+        if request.headers.get("Range"):
+            upstream_headers["Range"] = request.headers["Range"]
+        r = requests.get(url, stream=True, headers=upstream_headers, timeout=15)
         headers = {
             "Content-Type": r.headers.get("Content-Type", "audio/mpeg"),
             "Access-Control-Allow-Origin": "*",
             "Accept-Ranges": "bytes"
         }
+        if r.headers.get("Content-Range"):
+            headers["Content-Range"] = r.headers["Content-Range"]
+        # requests transparently decodes gzip etc., so the upstream length is only valid if unencoded
+        if r.headers.get("Content-Length") and not r.headers.get("Content-Encoding"):
+            headers["Content-Length"] = r.headers["Content-Length"]
         return Response(r.iter_content(chunk_size=1024 * 64), headers=headers, status=r.status_code)
     except Exception as e:
         return str(e), 500
@@ -181,12 +196,12 @@ def blend_profiles():
     langs2 = prefs2.get("languages", ["English"])
     combined_langs = list(dict.fromkeys(langs1 + langs2))
     
-    # Extract recent moods
-    history1 = profile1.get("history", [])
-    history2 = profile2.get("history", [])
-    
-    mood1 = history1[-1].get("mood", "happy") if history1 else "happy"
-    mood2 = history2[-1].get("mood", "happy") if history2 else "happy"
+    # Extract most recent moods (get_mood_history returns newest first)
+    history1 = db_manager.get_mood_history(username1, limit=1)
+    history2 = db_manager.get_mood_history(username2, limit=1)
+
+    mood1 = (history1[0].get("mood") or "happy") if history1 else "happy"
+    mood2 = (history2[0].get("mood") or "happy") if history2 else "happy"
     
     # Simple blend logic: just use mood1 for the first half, mood2 for second half, 
     # but we can just ask the recommender for both. Wait, recommender takes a single string.
@@ -1083,7 +1098,8 @@ def next_radio_tracks():
     user_languages = ["English", "Hindi"]
     skipped_tracks = []
     if username:
-        user_languages = db_manager.get_user_profile(username).get("languages", ["English", "Hindi"])
+        prefs = db_manager.get_user_profile(username).get("preferences", {}) or {}
+        user_languages = prefs.get("languages") or ["English", "Hindi"]
         skipped_tracks = db_manager.get_user_skips(username)
         
     # Ensure languages are respected regardless of the seed track's source
@@ -1155,11 +1171,12 @@ def dj_next():
         vault_tracks = db_manager.get_user_tracks(username)
         for vt in vault_tracks:
             library_tracks.append({
-                "track_name": vt.get("title", "Unknown"),
-                "artist_name": "Vault",
+                "track_name": vt.get("track_name") or "Unknown",
+                "artist_name": vt.get("artist_name") or "Vault",
                 "file_url": vt.get("file_url"),
-                "cover_url": "",
-                "is_external": False
+                "cover_url": vt.get("cover_url", ""),
+                "mood_tags": vt.get("mood_tags", []),
+                "is_external": vt.get("is_external", False)
             })
             
         # Deduplicate
