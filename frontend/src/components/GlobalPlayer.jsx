@@ -37,7 +37,9 @@ export default function GlobalPlayer({
   setRepeatMode,
   playTrackAtIndex,
   removeFromQueue,
-  isGuest
+  isGuest,
+  djNote,
+  onDismissDjNote
 }) {
   const audioRef = useRef(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -850,6 +852,17 @@ export default function GlobalPlayer({
       {isExternal && (
         <div style={{ position: 'absolute', opacity: 0, pointerEvents: 'none', width: '10px', height: '10px', overflow: 'hidden' }}>
           <div id="yt-player-container"></div>
+        </div>
+      )}
+
+      {/* AI DJ note: why this mix is playing */}
+      {djNote && !isFullScreen && (
+        <div className="max-w-6xl mx-auto px-4 pt-2 flex items-center gap-2 text-xs animate-fade-in">
+          <span className="shrink-0 px-2 py-0.5 rounded-full bg-gold-500/15 text-gold-400 font-semibold uppercase tracking-wider text-[10px]">
+            AI DJ{djNote.mood ? ` · ${djNote.mood}` : ""}
+          </span>
+          <p className="flex-1 min-w-0 truncate text-zinc-300" title={djNote.text}>{djNote.text}</p>
+          <button onClick={onDismissDjNote} className="shrink-0 text-zinc-500 hover:text-white px-1" aria-label="Dismiss DJ note">✕</button>
         </div>
       )}
 

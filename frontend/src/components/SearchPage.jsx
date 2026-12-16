@@ -1,0 +1,76 @@
+import { useState } from "react";
+import SearchBar from "./SearchBar";
+import TrackRow from "./TrackRow";
+import useFavorites from "../hooks/useFavorites";
+import { MOODS, getVibeGradient } from "./moods";
+
+export default function SearchPage({ username, onPlayTrack, onStartMoodRadio, radioLoadingMood, currentTrack }) {
+  const [results, setResults] = useState([]);
+  const [query, setQuery] = useState("");
+  const { isLiked, toggleLike } = useFavorites(username);
+
+  const currentKey = currentTrack?.file_url || currentTrack?.preview_url;
+
+  return (
+    <div className="w-full max-w-6xl mx-auto pb-10 animate-fade-in">
+      <h1 className="text-3xl font-bold text-white mb-5">Search</h1>
+      <div className="mb-8">
+        <SearchBar
+          onSearchResults={(r, q) => { setResults(r); setQuery(q); }}
+          onClear={() => { setResults([]); setQuery(""); }}
+        />
+      </div>
+
+      {query === "" ? (
+        <section>
+          <h2 className="text-xl font-bold text-white mb-4">Browse by mood</h2>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
+            {MOODS.map(({ id, label, emoji }) => (
+              <button
+                key={id}
+                onClick={() => onStartMoodRadio?.(id)}
+                disabled={!!radioLoadingMood}
+                className="relative h-24 sm:h-28 rounded-xl overflow-hidden text-left p-4 hover:scale-[1.02] transition-transform disabled:cursor-wait"
+                style={{ background: getVibeGradient(id) }}
+              >
+                <span className="text-lg sm:text-xl font-bold text-white drop-shadow">
+                  {radioLoadingMood === id ? "Starting…" : label}
+                </span>
+                <span className="absolute -bottom-1 -right-1 text-5xl rotate-12 opacity-80">{emoji}</span>
+              </button>
+            ))}
+          </div>
+          <p className="text-xs text-zinc-500 mt-3">Tap a mood to start an endless radio.</p>
+        </section>
+      ) : results.length === 0 ? (
+        <div className="py-16 text-center">
+          <h3 className="text-xl font-bold text-white mb-2">No results for "{query}"</h3>
+          <p className="text-zinc-500 text-sm">Check the spelling, or try an artist, song or language.</p>
+        </div>
+      ) : (
+        <section>
+          <div className="flex items-end justify-between mb-3">
+            <h2 className="text-xl font-bold text-white">Songs</h2>
+            <button onClick={() => onPlayTrack(results[0], results)} className="text-sm text-zinc-400 hover:text-white font-semibold">
+              Play all
+            </button>
+          </div>
+          <div className="flex flex-col">
+            {results.map((track, idx) => (
+              <TrackRow
+                key={`${track.track_name}-${track.artist_name}-${idx}`}
+                track={track}
+                index={idx}
+                username={username}
+                isActive={!!currentKey && (track.file_url || track.preview_url) === currentKey}
+                isLiked={isLiked(track)}
+                onToggleLike={toggleLike}
+                onPlay={() => onPlayTrack(track, results)}
+              />
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

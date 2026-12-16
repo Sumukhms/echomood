@@ -1,8 +1,6 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import axios from "axios";
 import Onboarding from "./components/Onboarding";
-import VaultUpload from "./components/VaultUpload";
-import VaultGallery from "./components/VaultGallery";
 import GlobalPlayer from "./components/GlobalPlayer";
 import AuthScreen from "./components/AuthScreen";
 import Home from "./components/Home";
@@ -10,6 +8,8 @@ import Sidebar from "./components/Sidebar";
 import Profile from "./components/Profile";
 import Library from "./components/Library";
 import Community from "./components/Community";
+import SearchPage from "./components/SearchPage";
+import { NAV_ITEMS } from "./components/navItems";
 
 // Normalise so GlobalPlayer always reads .file_url
 function normaliseTrack(t) {
@@ -40,6 +40,9 @@ export default function App() {
   const [isDjVoiceEnabled] = useState(true);
   
   const [userProfile, setUserProfile] = useState(null);
+  // False until we know whether this user still needs onboarding (avoids flashing it)
+  const [profileChecked, setProfileChecked] = useState(false);
+  const [radioLoadingMood, setRadioLoadingMood] = useState(null);
   const [currentUser, setCurrentUser] = useState(() => {
     try {
       const saved = localStorage.getItem("echomood_user");
@@ -133,7 +136,8 @@ export default function App() {
             setActiveTab("home");
           }
         })
-        .catch(err => console.error("Error fetching profile:", err));
+        .catch(err => console.error("Error fetching profile:", err))
+        .finally(() => setProfileChecked(true));
     }
   }, [currentUser]);
 
@@ -192,9 +196,12 @@ export default function App() {
     localStorage.removeItem("echomood_user");
     setCurrentUser(null);
     setSystemActive(false);
+    setProfileChecked(false);
     setUserProfile(null);
     setQueue([]);
     setAiExplanation(null);
+    setDetectedMood(null);
+    setActiveTab("home");
   }, []);
 
   const playTrack = (trackList, startIndex, options = {}) => {
@@ -204,6 +211,8 @@ export default function App() {
     setCurrentTrackIndex(safeIndex);
     setIsEndlessSession(!!options.isEndless);
     setSessionMood(options.seedMood || null);
+    // The AI DJ note belongs to the mix it introduced; drop it when something else plays
+    if (!options.keepDjNote) setAiExplanation(null);
   };
 
   const playNext = async () => {
@@ -264,7 +273,7 @@ export default function App() {
   const handleOnboardingComplete = (preferences) => {
     setUserProfile(preferences);
     setSystemActive(true);
-    setActiveTab("ai-dj");
+    setActiveTab("home");
   };
 
   const handleMoodDetected = (mood, _tracks, explanation) => {
@@ -364,8 +373,32 @@ export default function App() {
   if (!currentUser) return <AuthScreen setAuth={setCurrentUser} />;
 
   const isDashboard = systemActive === true;
+  const currentTrack = queue[currentTrackIndex] || null;
 
+  const navigate = (tab) => {
+    setActiveTab(tab);
+    window.scrollTo({ top: 0 });
+  };
 
+  // One-tap mood radio, shared by Home chips, Search tiles and "Your vibe lately"
+  const startMoodRadio = async (mood) => {
+    if (radioLoadingMood) return;
+    setRadioLoadingMood(mood);
+    try {
+      const res = await axios.post("http://localhost:5000/api/radio/next", {
+        username: currentUser?.username,
+        seed_mood: mood,
+      });
+      if (res.data?.success && res.data.tracks?.length > 0) {
+        playTrack(res.data.tracks, 0, { isEndless: true, seedMood: mood });
+        setDetectedMood(mood);
+      }
+    } catch (err) {
+      console.error(`Failed to start ${mood} radio`, err);
+    } finally {
+      setRadioLoadingMood(null);
+    }
+  };
 
   // ── Party Mode panel ────────────────────────────────────────────────────────
   // DJ Mode: fetch tracks based on energy and vibe
@@ -1019,200 +1052,145 @@ export default function App() {
   };
 
   // ── render ──────────────────────────────────────────────────────────────────
+  const initial = (currentUser.username || "?").charAt(0).toUpperCase();
+  const djNote = aiExplanation ? { mood: detectedMood, text: aiExplanation } : null;
+
   return (
-    <div className={`relative min-h-screen font-sans text-zinc-200 bg-zinc-950 overflow-x-hidden ${queue.length > 0 ? 'pb-44 md:pb-28' : 'pb-24 md:pb-10'}`}>
-      {/* Ambient background */}
+    <div className={`relative min-h-screen font-sans text-zinc-200 bg-zinc-950 overflow-x-hidden ${queue.length > 0 ? 'pb-44 md:pb-28' : 'pb-20 md:pb-0'}`}>
+      {/* Ambient background, tinted by the current mood */}
       <div
-        className="fixed inset-0 z-0 bg-center bg-cover opacity-40 mix-blend-luminosity transition-all duration-1000"
+        className="fixed inset-0 z-0 bg-center bg-cover opacity-30 mix-blend-luminosity"
         style={{
           backgroundImage: 'url("https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?q=80&w=2560&auto=format&fit=crop")',
           backgroundColor: "#09090b",
         }}
       />
-      <div 
-        className="fixed inset-0 z-0 opacity-70 transition-all duration-1000 mix-blend-color" 
-        style={{ background: getMoodBackground(detectedMood) }} 
+      <div
+        className="fixed inset-0 z-0 opacity-70 transition-all duration-1000 mix-blend-color"
+        style={{ background: getMoodBackground(detectedMood) }}
       />
       <div className="fixed inset-0 z-0 bg-[radial-gradient(circle_at_center,rgba(0,0,0,0)_0%,rgba(9,9,11,1)_100%)] opacity-80" />
 
-      {/* Layout: sidebar + scrollable main */}
-      <div className="relative z-10 flex min-h-screen">
-        {isDashboard && (
+      {/* PWA Install Banner */}
+      {deferredPrompt && (
+        <div className="fixed top-0 left-0 right-0 bg-zinc-900 border-b border-gold-500/30 text-white px-4 py-3 flex items-center justify-between z-50 shadow-lg">
+          <div className="flex items-center gap-3">
+            <img src="/pwa-192x192.png" alt="EchoMood" className="w-8 h-8 rounded-lg shadow-lg" />
+            <div className="flex flex-col">
+              <span className="text-sm font-bold text-white tracking-wide">Install EchoMood</span>
+              <span className="text-[10px] text-zinc-300">Add to your home screen for the full app experience.</span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button onClick={handleInstallClick} className="bg-gold-500 text-black text-xs font-bold px-4 py-1.5 rounded-full hover:bg-gold-400 transition-colors shadow-lg">
+              Install
+            </button>
+            <button onClick={() => setDeferredPrompt(null)} className="text-zinc-400 hover:text-white p-1" aria-label="Dismiss">✕</button>
+          </div>
+        </div>
+      )}
+
+      {!profileChecked ? (
+        /* Checking whether this account has finished setup */
+        <div className="relative z-10 min-h-screen flex items-center justify-center">
+          <div className="w-8 h-8 border-2 border-gold-500 border-t-transparent rounded-full animate-spin" />
+        </div>
+      ) : !isDashboard ? (
+        /* First run: straight into setup, no extra "initialize" step */
+        <div className="relative z-10 min-h-screen flex flex-col items-center justify-center px-4 py-10">
+          <h1 className="font-serif italic text-4xl text-white mb-2">Echomood</h1>
+          <Onboarding onComplete={handleOnboardingComplete} username={currentUser?.username} />
+        </div>
+      ) : (
+        <div className="relative z-10 flex min-h-screen">
           <Sidebar
             username={currentUser.username}
+            activeTab={activeTab}
+            onNavigate={navigate}
             onSelectPlaylist={(playlist) => {
-              if (playlist?.tracks?.length > 0) {
-                playTrack(playlist.tracks, 0);
-              }
+              navigate("library");
+              window.dispatchEvent(new CustomEvent("openPlaylist", { detail: playlist }));
             }}
             onLogout={handleLogout}
           />
-        )}
 
-        <main className="flex flex-col items-center flex-1 min-w-0 p-6 py-16">
-          
-          {/* PWA Install Banner */}
-          {deferredPrompt && (
-            <div className="fixed top-0 left-0 right-0 bg-zinc-900 border-b border-gold-500/30 text-white px-4 py-3 flex items-center justify-between z-50 shadow-lg">
-              <div className="flex items-center gap-3">
-                <img src="/pwa-192x192.png" alt="EchoMood" className="w-8 h-8 rounded-lg shadow-lg" />
-                <div className="flex flex-col">
-                  <span className="text-sm font-bold text-white tracking-wide">Install EchoMood</span>
-                  <span className="text-[10px] text-zinc-300">Add to your home screen for the full app experience.</span>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <button 
-                  onClick={handleInstallClick}
-                  className="bg-gold-500 text-black text-xs font-bold px-4 py-1.5 rounded-full hover:bg-gold-400 transition-colors shadow-lg"
-                >
-                  Install
-                </button>
-                <button 
-                  onClick={() => setDeferredPrompt(null)}
-                  className="text-zinc-400 hover:text-white p-1"
-                >
-                  ✕
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Header */}
-          <div className="text-center mb-8">
-            <h2 className="text-gold-500 uppercase tracking-[0.3em] text-xs font-semibold mb-3">
-              Premium Auditory Experience
-            </h2>
-            <h1 className="font-serif text-5xl font-medium tracking-wide text-white italic md:text-6xl">
-              Echomood
-            </h1>
-          </div>
-
-          {/* Welcome screen */}
-          {!systemActive && !userProfile && (
-            <div className="w-full max-w-2xl p-12 text-center border backdrop-blur-xl bg-white/5 border-white/10 rounded-3xl">
-              <p className="max-w-md mx-auto mb-10 text-sm font-light leading-relaxed text-zinc-400">
-                Discover curated soundscapes tailored to your exact emotional
-                frequency.
-              </p>
+          <main className="flex-1 min-w-0 px-4 sm:px-6 lg:px-10 pt-4 pb-10">
+            {/* Top bar: logo on mobile, profile on all sizes */}
+            <div className="flex items-center justify-between md:justify-end mb-4 md:mb-6">
+              <span className="md:hidden font-serif italic text-2xl text-white">Echomood</span>
               <button
-                onClick={() => setSystemActive("onboarding")}
-                className="px-8 py-3 text-sm tracking-widest text-black transition-all rounded-full bg-gold-500 hover:bg-gold-400"
+                onClick={() => navigate("profile")}
+                className={`w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold transition-all ${
+                  activeTab === "profile" ? "bg-gold-500 text-black ring-2 ring-gold-500/40" : "bg-white/10 text-white hover:bg-white/20"
+                }`}
+                title="Your profile"
               >
-                INITIALIZE SYSTEM
+                {initial}
               </button>
             </div>
-          )}
 
-          {/* Onboarding */}
-          {systemActive === "onboarding" && (
-            <Onboarding 
-              onComplete={handleOnboardingComplete} 
-              username={currentUser?.username}
-            />
-          )}
-
-          {/* Dashboard */}
-          {isDashboard && (
-            <div className="w-full max-w-6xl">
-              {/* Tab bar */}
-              <div className="w-full mb-8 border border-white/10 bg-black/30 backdrop-blur-xl rounded-2xl hidden md:block">
-                <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between">
-                  <div>
-                    <p className="text-[11px] tracking-[0.25em] uppercase text-zinc-500">
-                      Dashboard
-                    </p>
-                    <h3 className="text-lg font-serif text-white">
-                      {currentUser.username}&apos;s Command Center
-                    </h3>
-                  </div>
-                  <div className="inline-flex p-1 border rounded-full bg-white/5 border-white/10">
-                    {[
-                      { id: "home", label: "Home" },
-                      { id: "library", label: "Your Library" },
-                      { id: "vault", label: "Personal Vault" },
-                      { id: "party", label: "DJ Mode" },
-                      { id: "community", label: "Community" },
-                      { id: "profile", label: "Profile" },
-                    ].map(({ id, label }) => (
-                      <button
-                        key={id}
-                        onClick={() => setActiveTab(id)}
-                        className={`px-6 py-2 text-xs tracking-widest uppercase rounded-full transition-all ${
-                          activeTab === id
-                            ? "bg-gold-500 text-black"
-                            : "text-zinc-300 hover:text-white"
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* Panels — all mounted, visibility toggled to preserve state */}
-              <div className={activeTab === "home" ? "block" : "hidden"}>
-                <Home currentUser={currentUser} userProfile={userProfile} onPlayTrack={handlePlay} onMoodDetected={handleMoodDetected} />
-              </div>
-
-              <div className={activeTab === "profile" ? "block" : "hidden"}>
-                <Profile username={currentUser.username} userProfile={userProfile} onProfileUpdate={(p) => setUserProfile({...p, is_public: userProfile?.is_public})} onLogout={handleLogout} />
-              </div>
-
-              <div className={activeTab === "library" ? "block" : "hidden"}>
-                <Library currentUser={currentUser} onPlayTrack={handlePlay} />
-              </div>
-
-              <div className={activeTab === "community" ? "block" : "hidden"}>
-                <Community username={currentUser.username} onPlayTrack={handlePlay} />
-              </div>
-
-              <div className={activeTab === "vault" ? "block" : "hidden"}>
-                <div className="w-full">
-                  <div className="flex justify-center mb-8">
-                    <VaultUpload username={currentUser.username} />
-                  </div>
-                  <div className="h-px w-full bg-gradient-to-r from-transparent via-white/30 to-transparent mb-8" />
-                  <VaultGallery
-                    username={currentUser.username}
-                    onPlayTrack={handlePlay}
-                  />
-                </div>
-              </div>
-
-              <div className={activeTab === "party" ? "block" : "hidden"}>
-                {renderDJPanel()}
-              </div>
-
-
+            {/* Panels stay mounted so each keeps its state when you switch */}
+            <div className={activeTab === "home" ? "block" : "hidden"}>
+              <Home
+                currentUser={currentUser}
+                userProfile={userProfile}
+                onPlayTrack={handlePlay}
+                onMoodDetected={handleMoodDetected}
+                onStartMoodRadio={startMoodRadio}
+                radioLoadingMood={radioLoadingMood}
+                currentTrack={currentTrack}
+              />
             </div>
-          )}
-        </main>
-      </div>
 
-      {isDashboard && (
-        <div className="fixed bottom-0 left-0 right-0 z-40 md:hidden bg-black/85 backdrop-blur-lg border-t border-white/10 h-16 flex justify-around items-center px-2">
-          {[
-            { id: "home", label: "Home", icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-5 h-5"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><polyline points="9 22 9 12 15 12 15 22" /></svg> },
-            { id: "library", label: "Library", icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-5 h-5"><path d="M9 18V5l12-2v13" /><circle cx="6" cy="18" r="3" /><circle cx="18" cy="16" r="3" /></svg> },
-            { id: "vault", label: "Vault", icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-5 h-5"><rect x="3" y="11" width="18" height="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg> },
-            { id: "party", label: "DJ", icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-5 h-5"><circle cx="12" cy="12" r="10" /><polygon points="10 8 16 12 10 16 10 8" /></svg> },
-            { id: "community", label: "Feed", icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-5 h-5"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></svg> },
-            { id: "profile", label: "Profile", icon: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-5 h-5"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></svg> },
-          ].map(({ id, label, icon }) => (
+            <div className={activeTab === "search" ? "block" : "hidden"}>
+              <SearchPage
+                username={currentUser.username}
+                onPlayTrack={handlePlay}
+                onStartMoodRadio={startMoodRadio}
+                radioLoadingMood={radioLoadingMood}
+                currentTrack={currentTrack}
+              />
+            </div>
+
+            <div className={activeTab === "library" ? "block" : "hidden"}>
+              <Library currentUser={currentUser} onPlayTrack={handlePlay} />
+            </div>
+
+            <div className={activeTab === "party" ? "block" : "hidden"}>
+              <div className="w-full max-w-3xl mx-auto mb-6">
+                <h1 className="text-3xl font-bold text-white">DJ &amp; Party</h1>
+                <p className="text-sm text-zinc-400 mt-1">Mix by energy and vibe on your own, or host a room and listen together.</p>
+              </div>
+              {renderDJPanel()}
+            </div>
+
+            <div className={activeTab === "community" ? "block" : "hidden"}>
+              <Community username={currentUser.username} onPlayTrack={handlePlay} />
+            </div>
+
+            <div className={activeTab === "profile" ? "block" : "hidden"}>
+              <Profile username={currentUser.username} userProfile={userProfile} onProfileUpdate={(p) => setUserProfile({...p, is_public: userProfile?.is_public})} onLogout={handleLogout} />
+            </div>
+          </main>
+        </div>
+      )}
+
+      {/* Mobile bottom navigation */}
+      {isDashboard && profileChecked && (
+        <nav className="fixed bottom-0 left-0 right-0 z-40 md:hidden bg-black/90 backdrop-blur-lg border-t border-white/10 h-16 flex justify-around items-center px-1">
+          {NAV_ITEMS.map(({ id, label, short, icon }) => (
             <button
               key={id}
-              onClick={() => setActiveTab(id)}
-              className={`flex flex-col items-center justify-center flex-1 h-full py-1 text-center transition-colors ${
-                activeTab === id ? "text-gold-500 font-medium" : "text-zinc-400 hover:text-white"
+              onClick={() => navigate(id)}
+              className={`flex flex-col items-center justify-center flex-1 h-full gap-0.5 transition-colors ${
+                activeTab === id ? "text-gold-500" : "text-zinc-400 hover:text-white"
               }`}
             >
-              <span className="w-5 h-5 mb-0.5">{icon}</span>
-              <span className="text-[9px] tracking-widest font-normal uppercase">{label}</span>
+              {icon}
+              <span className="text-[10px]">{short || label}</span>
             </button>
           ))}
-        </div>
+        </nav>
       )}
 
       <GlobalPlayer
@@ -1228,6 +1206,8 @@ export default function App() {
         playTrackAtIndex={playTrackAtIndex}
         removeFromQueue={removeFromQueue}
         isGuest={!!partyCode && !isHost}
+        djNote={djNote}
+        onDismissDjNote={() => setAiExplanation(null)}
       />
     </div>
   );

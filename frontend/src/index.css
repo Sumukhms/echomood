@@ -6,3 +6,15 @@
 body {
   @apply bg-zinc-950 text-white m-0 min-h-screen;
 }
+/* Scroll utilities used by horizontal rows and in-panel lists */
+.hide-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.hide-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.custom-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.15) transparent;
+}

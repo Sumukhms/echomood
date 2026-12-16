@@ -1,7 +1,16 @@
 import { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
+import VaultUpload from './VaultUpload';
+import VaultGallery from './VaultGallery';
+
+const TABS = [
+  { id: 'playlists', label: 'Playlists' },
+  { id: 'liked', label: 'Liked Songs' },
+  { id: 'uploads', label: 'Uploads' },
+];
 
 export default function Library({ currentUser, onPlayTrack }) {
+  const [tab, setTab] = useState('playlists');
   const [favorites, setFavorites] = useState([]);
   const [playlists, setPlaylists] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -38,6 +47,18 @@ export default function Library({ currentUser, onPlayTrack }) {
     window.addEventListener('libraryUpdate', fetchLibraryData);
     return () => window.removeEventListener('libraryUpdate', fetchLibraryData);
   }, [currentUser]);
+
+  useEffect(() => {
+    const open = (e) => {
+      if (e.detail) {
+        setTab('playlists');
+        setIsEditingName(false);
+        setActivePlaylist(e.detail);
+      }
+    };
+    window.addEventListener('openPlaylist', open);
+    return () => window.removeEventListener('openPlaylist', open);
+  }, []);
 
   const handleCreatePlaylist = async (e) => {
     e.preventDefault();
@@ -160,7 +181,7 @@ export default function Library({ currentUser, onPlayTrack }) {
       if (res.data?.success && res.data.tracks?.length > 0) {
         // Create an ephemeral radio playlist and play the first track
         const radioTracks = res.data.tracks;
-        onPlayTrack(radioTracks[0], radioTracks);
+        onPlayTrack(radioTracks[0], radioTracks, { isEndless: true, seedMood: dominantMood });
       }
     } catch (err) {
       console.error("Failed to generate smart radio", err);
@@ -380,9 +401,9 @@ export default function Library({ currentUser, onPlayTrack }) {
   }
 
   return (
-    <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-20 animate-fade-in">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-10">
-        <h1 className="text-4xl font-serif text-white">Your Library</h1>
+    <div className="w-full max-w-6xl mx-auto pb-10 animate-fade-in">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+        <h1 className="text-3xl font-bold text-white">Your Library</h1>
         
         <form onSubmit={handleCreatePlaylist} className="flex items-center gap-2 bg-white/5 p-1 rounded-full border border-white/10 focus-within:border-gold-500/50 transition-colors">
           <input
@@ -402,7 +423,30 @@ export default function Library({ currentUser, onPlayTrack }) {
         </form>
       </div>
 
-      {isLoading ? (
+      <div className="flex gap-2 mb-8">
+        {TABS.map(({ id, label }) => (
+          <button
+            key={id}
+            onClick={() => setTab(id)}
+            className={`px-4 py-1.5 rounded-full text-sm transition-colors ${
+              tab === id ? 'bg-white text-black font-semibold' : 'bg-white/10 text-zinc-200 hover:bg-white/15'
+            }`}
+          >
+            {label}
+            {id === 'liked' && favorites.length > 0 && <span className="ml-1.5 opacity-60">{favorites.length}</span>}
+            {id === 'playlists' && playlists.length > 0 && <span className="ml-1.5 opacity-60">{playlists.length}</span>}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'uploads' ? (
+        <div className="space-y-8">
+          <div className="flex justify-center">
+            <VaultUpload username={currentUser?.username} />
+          </div>
+          <VaultGallery username={currentUser?.username} onPlayTrack={onPlayTrack} />
+        </div>
+      ) : isLoading ? (
         <div className="animate-pulse space-y-16">
           <section>
             <div className="flex items-center gap-4 mb-6 px-1">
@@ -417,8 +461,8 @@ export default function Library({ currentUser, onPlayTrack }) {
           </section>
         </div>
       ) : (
-        <div className="space-y-16">
-          {/* Liked Songs */}
+        <div>
+          {tab === 'liked' && (
           <section>
             <div className="flex items-center gap-4 mb-6 px-1">
               <div className="w-12 h-12 bg-gradient-to-br from-indigo-500 to-purple-500 rounded-xl flex items-center justify-center shadow-lg">
@@ -438,11 +482,11 @@ export default function Library({ currentUser, onPlayTrack }) {
               </div>
             )}
           </section>
+          )}
 
-          {/* Custom Playlists */}
+          {tab === 'playlists' && (
           <section>
-            <h2 className="text-3xl font-serif text-white mb-6 px-1">Your Playlists</h2>
-            {playlists.length === 0 ? (
+                        {playlists.length === 0 ? (
               <div className="p-8 border border-white/10 border-dashed rounded-2xl text-center">
                 <p className="text-zinc-500">You don't have any custom playlists yet. Create one above!</p>
               </div>
@@ -492,6 +536,7 @@ export default function Library({ currentUser, onPlayTrack }) {
               </div>
             )}
           </section>
+          )}
         </div>
       )}
     </div>
