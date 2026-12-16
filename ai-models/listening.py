@@ -4,7 +4,8 @@ import hashlib
 import uuid
 import re
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from playback_catalog import tokens
 
 from flask import Blueprint, g, jsonify, request
 from pymongo import MongoClient
@@ -33,6 +34,26 @@ def interpret(text, context, fallback):
         languages = [lang for lang in LANGUAGES if lang in context.get("languages", [])]
     mood = mood or (tags[0] if tags else context.get("mood") if followup else fallback)
     return mood if mood in POINTS else "calm", languages
+
+
+def weekly_summary(rows, today):
+    days = [today - timedelta(days=n) for n in range(6, -1, -1)]
+    plays, artists, moods = Counter(), Counter(), Counter()
+    previous = 0
+    for row in rows:
+        day = row["at"].date()
+        if day < days[0]:
+            previous += 1
+            continue
+        track = row["track"]
+        plays[day] += 1
+        if track.get("artist_name"):
+            artists[track["artist_name"]] += 1
+        if track.get("mood") in POINTS:
+            moods[track["mood"]] += 1
+    return dict(total=sum(plays.values()), previous=previous,
+                days=[{"date": day.isoformat(), "plays": plays[day]} for day in days],
+                artists=artists.most_common(3), moods=moods.most_common(4))
 
 
 def listening_pages(manager, catalog, analyzer):
@@ -73,6 +94,13 @@ def listening_pages(manager, catalog, analyzer):
     def history():
         return jsonify(tracks=[{**row["track"], "played_at": row["at"].strftime("%Y-%m-%dT%H:%M:%SZ")}
                                for row in recent()])
+
+    @api.get("/weekly")
+    def weekly():
+        now = datetime.utcnow()
+        start = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=13)
+        rows = plays.find({"username": g.username, "at": {"$gte": start}})
+        return jsonify(weekly_summary(rows, now.date()))
 
     @api.delete("/history")
     def clear():
@@ -129,18 +157,26 @@ def listening_pages(manager, catalog, analyzer):
         familiar = [t.get("file_url") for t in likes + history if isinstance(t.get("file_url"), str)]
         if familiar:
             pool.extend(catalog.discovery.find({**criteria, "file_url": {"$in": familiar[:100]}}))
-        previous = {t["file_url"] for t in history[:12]}
+        previous = {t["file_url"] for t in history[:30]}
+        recent_artists = Counter(t.get("artist_name") for t in history[:8])
         def score(t):
             jitter = int(hashlib.sha256((seed + t["video_id"]).encode()).hexdigest()[:4], 16) / 65536
             return (5 * (mood in t.get("mood_tags", [])) + min(3, affinity[t["artist_name"]] / 3)
-                    + max(-5, min(3, outcomes[t["artist_name"]])) - 4 * (t["file_url"] in previous) + jitter)
+                    + max(-5, min(3, outcomes[t["artist_name"]])) - 14 * (t["file_url"] in previous)
+                    - min(2, recent_artists[t["artist_name"]]) + jitter)
         counts = Counter()
         selected = []
         used = set(avoid)
+        titles = set()
         for item in sorted(pool, key=score, reverse=True):
             artist = item["artist_name"]
             if item["track_name"].casefold() in skipped or item["file_url"] in used or counts[artist] >= 3:
                 continue
+            # Ignore common video/lyric suffixes when checking alternate uploads.
+            title = tuple(tokens(re.split(r"\s+[|–-]\s+|\s*\(", item["track_name"])[0]))
+            if title and title in titles:
+                continue
+            titles.add(title)
             used.add(item["file_url"])
             counts[artist] += 1
             track = {k: item[k] for k in ("track_name", "artist_name", "file_url", "cover_url", "video_id", "mood_tags")}
@@ -152,6 +188,12 @@ def listening_pages(manager, catalog, analyzer):
         helpful = next((artist for artist in counts if outcomes[artist] > 0), None)
         if helpful:
             reason = f"You felt better after a {mood} mix featuring {helpful}."
+        # Spread consecutive tracks by the same artist or publisher.
+        for i in range(1, len(selected)):
+            if selected[i]["artist_name"] == selected[i-1]["artist_name"]:
+                j = next((j for j in range(i+1, len(selected))
+                          if selected[j]["artist_name"] != selected[i-1]["artist_name"]), i)
+                selected[i], selected[j] = selected[j], selected[i]
         return selected, reason
 
     @api.get("/daily")

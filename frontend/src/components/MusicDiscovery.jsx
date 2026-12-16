@@ -49,6 +49,7 @@ export function PlaylistImport() {
 
 export function SongCatalog({ renderTrack, onPlayTrack }) {
   const [query, setQuery] = useState("");
+  const [suggestions, setSuggestions] = useState([]);
   const [tracks, setTracks] = useState([]);
   const [total, setTotal] = useState(0);
   const [cursor, setCursor] = useState(null);
@@ -70,6 +71,21 @@ export function SongCatalog({ renderTrack, onPlayTrack }) {
     return () => controller.abort();
   }, [request]);
 
+  useEffect(() => {
+    const q = query.trim();
+    if (q.length < 2 || q === request.q) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const { data } = await axios.get("http://localhost:5000/api/library/discover", {
+          params: { q, language: request.language || "", suggest: 1 }, signal: controller.signal,
+        });
+        if (!controller.signal.aborted) setSuggestions(data.tracks);
+      } catch { /* The search button still works without suggestions. */ }
+    }, 350);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [query, request]);
+
   function load(q, after = "", language = request.language || "") {
     setBusy(true);
     setError(false);
@@ -77,6 +93,7 @@ export function SongCatalog({ renderTrack, onPlayTrack }) {
       setTracks([]);
       setCursor(null);
     }
+    setSuggestions([]);
     setRequest({ q, after, language });
   }
 
@@ -88,7 +105,10 @@ export function SongCatalog({ renderTrack, onPlayTrack }) {
           <option value="">All languages</option>
           {LANGUAGES.map(language => <option key={language}>{language}</option>)}
         </select>
-        <input className="input min-w-0 flex-1" type="search" placeholder="Song or artist" aria-label="Search catalog" maxLength={120} value={query} onChange={event => setQuery(event.target.value)} />
+        <datalist id="catalog-options">
+          {suggestions.map(t => <option key={t.video_id} value={t.track_name}>{t.artist_name}</option>)}
+        </datalist>
+        <input list="catalog-options" className="input min-w-0 flex-1" type="search" placeholder="Song or artist" aria-label="Search catalog" maxLength={120} value={query} onChange={event => { setSuggestions([]); setQuery(event.target.value); }} />
         <button className="btn-primary">Search</button>
         {request.q && <button type="button" className="btn-secondary" onClick={() => { setQuery(""); load(""); }}>Clear</button>}
       </form>

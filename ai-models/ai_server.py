@@ -1,6 +1,7 @@
 from regional_catalog import LANGUAGES, start_expansion
 from mood_journey import POINTS, build_journey, journey_stages
 import youtube_import
+from party import party_pages
 from listening import listening_pages
 from music_pages import pages
 from datetime import datetime, timezone
@@ -51,7 +52,7 @@ limiter = configure_account_auth(app, db_manager)
 # Full-song playback: YouTube matches cached in MongoDB within the daily API budget
 catalog = PlaybackCatalog(db_manager.db, lambda: os.getenv("YOUTUBE_API_KEY"))
 if os.getenv("DISABLE_YOUTUBE_PREFILL") != "1":
-    if os.getenv("DISABLE_REGIONAL_CATALOG") != "1" and catalog.discovery is not None:
+    if catalog.discovery is not None:
         start_expansion(catalog)
     catalog.start_prefill()
 voice_analyzer = VoiceEmotionAnalyzer(device_id=None)
@@ -836,7 +837,8 @@ def get_library_home():
 def browse_catalog():
     language = request.args.get("language", "")
     tracks, cursor, total = catalog.browse(request.args.get("q", "")[:120], request.args.get("after", ""),
-                                           language=language)
+                                           language=language, size=6 if request.args.get("suggest") else 20,
+                                           suggest=bool(request.args.get("suggest")))
     return jsonify(tracks=tracks, next_cursor=cursor, total=total)
 
 
@@ -892,7 +894,7 @@ def resolve_music():
     if not track:
         return jsonify({"success": False, "error": "track is required"}), 400
 
-    result = catalog.resolve(track, artist)
+    result = catalog.resolve(track, artist, background=request.args.get("prefetch") == "1")
     if result.get("video_id"):
         return jsonify({"success": True, **result})
     return jsonify({"success": False, **result})
@@ -1214,144 +1216,7 @@ def dj_next():
         
     return jsonify({"success": True, "mood": mood, "tracks": catalog.prepare(songs)})
 
-import string
-
-PARTY_SESSIONS = {}
-
-def generate_party_code():
-    return "".join(random.choices(string.ascii_uppercase + string.digits, k=4))
-
-@app.route("/api/party/create", methods=["POST"])
-def create_party():
-    username = g.username
-    
-    code = generate_party_code()
-    PARTY_SESSIONS[code] = {
-        "host": username,
-        "guests": [],
-        "current_track": None,
-        "is_playing": False,
-        "current_time": 0,
-        "queue": [],
-        "messages": [],
-        "last_updated": time.time()
-    }
-    return jsonify({"success": True, "code": code})
-
-@app.route("/api/party/join", methods=["POST"])
-def join_party():
-    payload = request.get_json(silent=True) or {}
-    username = g.username
-    code = (payload.get("code") or "").upper()
-    
-    if code not in PARTY_SESSIONS:
-        return jsonify({"success": False, "error": "Invalid party code"}), 404
-        
-    if username not in PARTY_SESSIONS[code]["guests"] and username != PARTY_SESSIONS[code]["host"]:
-        PARTY_SESSIONS[code]["guests"].append(username)
-        
-    return jsonify({"success": True, "session": PARTY_SESSIONS[code]})
-
-def is_party_member(code, username):
-    session = PARTY_SESSIONS.get(code)
-    return session is not None and (session["host"] == username or username in session["guests"])
-
-
-@app.route("/api/party/sync", methods=["POST"])
-def sync_party():
-    payload = request.get_json(silent=True) or {}
-    code = (payload.get("code") or "").upper()
-    username = g.username
-    
-    if not is_party_member(code, g.username):
-        return jsonify({"success": False, "error": "Party not found"}), 404
-        
-    session = PARTY_SESSIONS[code]
-    
-    # Host updates the state
-    if username == session["host"]:
-        if "current_track" in payload:
-            session["current_track"] = payload["current_track"]
-        if "is_playing" in payload:
-            session["is_playing"] = payload["is_playing"]
-        if "current_time" in payload:
-            session["current_time"] = payload["current_time"]
-        session["last_updated"] = time.time()
-        
-    return jsonify({
-        "success": True, 
-        "session": session,
-        "queue": session.get("queue", []),
-        "current_track": session.get("current_track")
-    })
-
-@app.route("/api/party/add", methods=["POST"])
-def party_add():
-    payload = request.get_json(silent=True) or {}
-    code = (payload.get("code") or "").upper()
-    track = payload.get("track")
-    if not is_party_member(code, g.username):
-        return jsonify({"success": False, "error": "Party not found"}), 404
-    if not track:
-        return jsonify({"success": False, "error": "Missing track"}), 400
-    track["upvotes"] = 0
-    track["voted_by"] = []
-    PARTY_SESSIONS[code].setdefault("queue", []).append(track)
-    return jsonify({"success": True, "queue": PARTY_SESSIONS[code]["queue"]})
-
-@app.route("/api/party/upvote", methods=["POST"])
-def party_upvote():
-    payload = request.get_json(silent=True) or {}
-    code = (payload.get("code") or "").upper()
-    track_index = payload.get("track_index")
-    username = g.username
-    
-    if not is_party_member(code, g.username):
-        return jsonify({"success": False, "error": "Party not found"}), 404
-        
-    queue = PARTY_SESSIONS[code].get("queue", [])
-    if track_index is None or track_index < 0 or track_index >= len(queue):
-        return jsonify({"success": False, "error": "Invalid index"}), 400
-        
-    track = queue[track_index]
-    if "voted_by" not in track:
-        track["voted_by"] = []
-        
-    if username in track["voted_by"]:
-        track["voted_by"].remove(username)
-    else:
-        track["voted_by"].append(username)
-        
-    track["upvotes"] = len(track["voted_by"])
-    
-    queue.sort(key=lambda x: x.get("upvotes", 0), reverse=True)
-    PARTY_SESSIONS[code]["queue"] = queue
-    return jsonify({"success": True, "queue": queue})
-
-@app.route("/api/party/chat", methods=["POST"])
-def party_chat():
-    payload = request.get_json(silent=True) or {}
-    code = (payload.get("code") or "").upper()
-    username = g.username
-    text = (payload.get("text") or "").strip()
-    
-    if not is_party_member(code, g.username):
-        return jsonify({"success": False, "error": "Party not found"}), 404
-    if not text:
-        return jsonify({"success": False, "error": "Message is empty"}), 400
-        
-    msg = {
-        "username": username,
-        "text": text,
-        "timestamp": int(time.time() * 1000)
-    }
-    PARTY_SESSIONS[code].setdefault("messages", []).append(msg)
-    
-    # Keep only last 50 messages to prevent memory leak
-    if len(PARTY_SESSIONS[code]["messages"]) > 50:
-        PARTY_SESSIONS[code]["messages"] = PARTY_SESSIONS[code]["messages"][-50:]
-        
-    return jsonify({"success": True, "messages": PARTY_SESSIONS[code]["messages"]})
+app.register_blueprint(party_pages(db_manager.db))
 
 if __name__ == "__main__":
     print("Starting VIP AI Server on port 5000...")

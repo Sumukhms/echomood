@@ -10,6 +10,8 @@ quota allows ~100 searches a day, so this module:
 * orders song lists so ready-to-play songs come first and known misses are dropped.
 """
 import re
+import unicodedata
+from difflib import get_close_matches
 import threading
 import time
 from collections import OrderedDict
@@ -26,6 +28,14 @@ NOT_FOUND_RETRY = timedelta(days=7)
 
 def clean(s):
     return " ".join(re.sub(r"[^\w\s]", " ", (s or "").casefold()).split())
+
+
+def tokens(text):
+    # Keep vowel signs and other combining marks in South Asian scripts.
+    text = unicodedata.normalize("NFC", text.casefold())
+    words = "".join(c if c.isalnum() or unicodedata.category(c).startswith("M")
+                    else " " for c in text).split()
+    return list(dict.fromkeys(words))
 
 
 def song_key(track, artist):
@@ -128,23 +138,40 @@ class PlaybackCatalog:
         matches = self._cached(songs)
         writes = []
         for key, song in songs.items():
+            song["terms"] = tokens(song["track_name"] + " " + song["artist_name"])
             video_id = matches.get(key, {}).get("video_id")
             if video_id:
                 song.update(video_id=video_id, matched=True)
             writes.append(UpdateOne({"key": key}, {"$set": song}, upsert=True))
         self.discovery.bulk_write(writes, ordered=False)
 
-    def browse(self, query, after, size=20, language=""):
+    def browse(self, query, after, size=20, language="", suggest=False):
         if self.discovery is None:
             return [], None, 0
         criteria = {"matched": True}
         if language:
             criteria["languages"] = language
-        for word in clean(query).split()[:6]:
-            criteria.setdefault("$and", []).append({"$or": [
-                {"key": {"$regex": re.escape(word)}}, {"search_text": {"$regex": re.escape(word)}}
-            ]})
-        total = self.discovery.count_documents(criteria)
+        words = tokens(query)[:6]
+        if words:
+            def prefix(word):
+                return {"terms": {"$regex": "^" + re.escape(word)}}
+
+            criteria["$and"] = [prefix(word) for word in words]
+            # A bounded prefix probe keeps typo correction off the full collection.
+            if not self.discovery.find_one(criteria, {"_id": 1}):
+                for i, word in enumerate(words):
+                    if len(word) < 4:
+                        continue
+                    probe = dict(criteria)
+                    probe["$and"] = list(criteria["$and"])
+                    probe["$and"][i] = prefix(word[:2])
+                    candidates = {term for row in self.discovery.find(probe, {"terms": 1}).limit(250)
+                                  for term in row["terms"] if term.startswith(word[:2])}
+                    correction = get_close_matches(word, candidates, n=1, cutoff=0.75)
+                    if correction:
+                        criteria["$and"][i] = prefix(correction[0])
+                        break
+        total = None if suggest else self.discovery.count_documents(criteria)
         criteria["key"] = {"$gt": after}
         rows = list(self.discovery.find(criteria).sort("key", 1).limit(size + 1))
         tracks = []
@@ -184,7 +211,7 @@ class PlaybackCatalog:
         return items[0]["id"]["videoId"], items[0]["snippet"].get("title", "")
 
     # ── public API ────────────────────────────────────────────────────────────
-    def resolve(self, track, artist):
+    def resolve(self, track, artist, background=False):
         """Return {"video_id": ...} or {"reason": "not_found" | "quota" | "not_configured" | "error"}."""
         key = song_key(track, artist)
         doc = self._cached([key]).get(key)
@@ -193,14 +220,14 @@ class PlaybackCatalog:
                 return {"video_id": doc["video_id"], "cached": True}
             if self._miss_is_fresh(doc):
                 return {"reason": "not_found"}
-        if not self._can_search(background=False):
+        if not self._can_search(background=background):
             return {"reason": "quota"}
         try:
-            video_id, title = self._search(track, artist)
+            video_id, title = self._search(track, artist, background=background)
         except QuotaExhausted as e:
             return {"reason": str(e)}
         except Exception as e:  # network etc.: don't cache, try again later
-            print(f"YouTube search failed for '{track}' / '{artist}': {e}")
+            print("YouTube search failed:", type(e).__name__)
             return {"reason": "error"}
         self._store(key, video_id, title)
         return {"video_id": video_id, "cached": False} if video_id else {"reason": "not_found"}
@@ -252,7 +279,7 @@ class PlaybackCatalog:
             except QuotaExhausted:
                 break
             except Exception as e:
-                print(f"Pre-fill search failed for '{track}': {e}")
+                print("Pre-fill search failed:", type(e).__name__)
                 break
             self._store(key, video_id, title)
             done += 1

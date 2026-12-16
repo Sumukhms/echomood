@@ -500,8 +500,8 @@ export default function App() {
       });
       if (res.data?.success) {
         setPartyCode(joinCode.trim().toUpperCase());
-        setIsHost(false);
         const session = res.data.session;
+        setIsHost(session.host === currentUser?.username);
         setPartyGuests(session.guests || []);
         setPartyQueue(session.queue || []);
       }
@@ -664,7 +664,7 @@ export default function App() {
                     value={joinCode}
                     onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
                     placeholder="ENTER CODE"
-                    maxLength={4}
+                    maxLength={6}
                     className="flex-1 input py-3.5 text-center text-xl tracking-[0.4em] font-bold uppercase placeholder:text-zinc-700 placeholder:tracking-widest placeholder:text-sm placeholder:font-normal focus:outline-none transition-all"
                   />
                   <button
@@ -1102,6 +1102,7 @@ export default function App() {
         setRepeatMode={setRepeatMode}
         playTrackAtIndex={playTrackAtIndex}
         removeFromQueue={removeFromQueue}
+        isEndlessSession={isEndlessSession}
         isGuest={!!partyCode && !isHost}
         djNote={djNote}
         onDismissDjNote={() => setAiExplanation(null)}

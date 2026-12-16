@@ -7,9 +7,9 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 import requests
-from pymongo import ReturnDocument, UpdateOne
+from pymongo import DeleteOne, ReturnDocument, UpdateOne
 
-from playback_catalog import PlaybackCatalog, clean
+from playback_catalog import PlaybackCatalog, clean, tokens
 from youtube_import import youtube_page
 
 LANGUAGES = ("Kannada", "Tamil", "Telugu", "Malayalam", "Hindi", "Punjabi", "Bengali",
@@ -17,6 +17,10 @@ LANGUAGES = ("Kannada", "Tamil", "Telugu", "Malayalam", "Hindi", "Punjabi", "Ben
              "Rajasthani", "Konkani", "Tulu", "Maithili", "Kashmiri", "Manipuri",
              "Bodo", "Dogri", "Nepali", "Santali", "Sindhi", "Sanskrit", "English",
              "Korean", "Japanese", "Spanish", "French", "German", "Italian")
+AUDIO_LANGUAGES = dict(zip(
+    "kn ta te ml hi pa bn mr gu or as bho ur bgc raj gom tcy mai ks mni brx doi ne sat sd sa en ko ja es fr de it".split(),
+    LANGUAGES))
+AUDIO_LANGUAGES["kok"] = "Konkani"
 MOODS = {
     "sad": r"sad|heartbreak|breakup|emotional|pain",
     "sleepy": r"sleep|lullaby|sleepy",
@@ -34,6 +38,93 @@ LOG = logging.getLogger(__name__)
 def tags_for(title):
     text = clean(title)
     return [mood for mood, pattern in MOODS.items() if re.search(r"\b(" + pattern + r")\b", text)]
+
+
+def regional_track(video):
+    info = video.get("snippet", {})
+    status = video.get("status", {})
+    details = video.get("contentDetails", {})
+    if not info.get("title") or not info.get("channelTitle") or not details.get("duration"):
+        return None
+    region = details.get("regionRestriction", {})
+    if (not status.get("embeddable") or status.get("privacyStatus") != "public"
+            or info.get("categoryId") != "10" or "IN" in region.get("blocked", [])
+            or "IN" not in region.get("allowed", ["IN"])):
+        return None
+    duration = re.fullmatch(r"PT(?:(\d+)M)?(?:(\d+)S)?", details["duration"])
+    if not duration or not 75 <= int(duration[1] or 0)*60 + int(duration[2] or 0) <= 720:
+        return None
+    title = info["title"]
+    artist = info["channelTitle"].removesuffix(" - Topic")
+    video_id = video["id"]
+    images = info.get("thumbnails", {})
+    track = {
+        "track_name": title, "artist_name": artist, "video_id": video_id,
+        "file_url": "https://www.youtube.com/watch?v=" + video_id,
+        "cover_url": (images.get("medium") or images.get("default") or {}).get("url", ""),
+        "matched": True, "search_text": clean(title + " " + artist),
+        "indexed_at": datetime.now(timezone.utc),
+        "published": info.get("publishedAt", ""),
+        "channel_id": info.get("channelId", ""),
+        "seconds": int(duration[1] or 0) * 60 + int(duration[2] or 0),
+    }
+    audio = AUDIO_LANGUAGES.get((info.get("defaultAudioLanguage") or "").lower().split("-")[0])
+    if audio:
+        track["languages"] = [audio]
+    track["terms"] = tokens(title + " " + artist)
+    return track
+
+
+def refresh_catalog(catalog, batches=50):
+    """Recheck 2,500 oldest entries per hour. Network errors leave the batch intact."""
+    if not catalog.api_key_fn():
+        return
+    collection = catalog.discovery
+    cutoff = datetime.now(timezone.utc) - timedelta(days=25)
+    for _ in range(batches):
+        rows = list(collection.find({"indexed_at": {"$lte": cutoff}},
+                    {"video_id": 1, "indexed_at": 1}).sort("indexed_at", 1).limit(50))
+        if not rows:
+            return
+        ids = [r["video_id"] for r in rows]
+        response = youtube_page("videos", catalog, part="snippet,status,contentDetails", id=",".join(ids))
+        videos = {item["id"]: item for item in response["items"]}
+        writes = []
+        missing = []
+        for row in rows:
+            vid = row["video_id"]
+            match = {"_id": row["_id"], "indexed_at": row["indexed_at"]}
+            track = regional_track(videos[vid]) if vid in videos else None
+            if track:
+                writes.append(UpdateOne(match, {"$set": track}))
+            else:
+                writes.append(DeleteOne(match))
+                missing.append(vid)
+        collection.bulk_write(writes, ordered=False)
+        if missing:
+            catalog.db["video_cache"].delete_many({"video_id": {"$in": missing}})
+            collection.update_many({"video_id": {"$in": missing}, "indexed_at": {"$exists": False}},
+                                   {"$set": {"matched": False}, "$unset": {"video_id": ""}})
+
+
+def maintain_catalog(catalog):
+    # Run in the worker thread so index builds never hold up API startup.
+    songs = catalog.discovery
+    songs.create_index("indexed_at", expireAfterSeconds=30 * 86400)
+    catalog.db["video_cache"].create_index("checked_at", expireAfterSeconds=30 * 86400)
+    # Backfill only missing fields in bounded writes. Resume safely after restarts.
+    pending = []
+    for song in songs.find({"terms": {"$exists": False}}, {"track_name": 1, "artist_name": 1}):
+        words = tokens(f"{song.get('track_name', '')} {song.get('artist_name', '')}")
+        pending.append(UpdateOne({"_id": song["_id"], "terms": {"$exists": False}},
+                                 {"$set": {"terms": words}}))
+        if len(pending) == 500:
+            songs.bulk_write(pending, ordered=False)
+            pending = []
+    if pending:
+        songs.bulk_write(pending, ordered=False)
+    songs.create_index("terms")
+    songs.create_index("video_id")
 
 
 def index_playlist(collection, catalog, language, playlist, pages=5, checkpoint=None):
@@ -55,37 +146,17 @@ def index_playlist(collection, catalog, language, playlist, pages=5, checkpoint=
         videos = youtube_page("videos", catalog, part="snippet,status,contentDetails", id=",".join(ids))
         writes = []
         for video in videos.get("items", []):
-            info = video.get("snippet", {})
-            status = video.get("status", {})
-            details = video.get("contentDetails", {})
-            if not info.get("title") or not info.get("channelTitle") or not details.get("duration"):
+            track = regional_track(video)
+            if not track:
                 continue
-            region = details.get("regionRestriction", {})
-            if (not status.get("embeddable") or status.get("privacyStatus") != "public"
-                    or info.get("categoryId") != "10" or "IN" in region.get("blocked", [])
-                    or "IN" not in region.get("allowed", ["IN"])):
-                continue
-            duration = re.fullmatch(r"PT(?:(\d+)M)?(?:(\d+)S)?", details["duration"])
-            if not duration or not 75 <= int(duration[1] or 0)*60 + int(duration[2] or 0) <= 720:
-                continue
-            title = info["title"]
-            artist = info["channelTitle"].removesuffix(" - Topic")
-            video_id = video["id"]
-            images = info.get("thumbnails", {})
-            track = {
-                "track_name": title, "artist_name": artist, "video_id": video_id,
-                "file_url": "https://www.youtube.com/watch?v=" + video_id,
-                "cover_url": (images.get("medium") or images.get("default") or {}).get("url", ""),
-                "matched": True, "search_text": clean(title + " " + artist),
-                "indexed_at": datetime.now(timezone.utc),
-                "published": info.get("publishedAt", ""),
-                "channel_id": info.get("channelId", ""),
-                "seconds": int(duration[1] or 0) * 60 + int(duration[2] or 0),
-            }
+            title, video_id = track["track_name"], track["video_id"]
             tags = tags_for(title) or playlist_tags
+            added_tags = {"mood_tags": {"$each": tags}}
+            if "languages" not in track:
+                added_tags["languages"] = language
             writes.append(UpdateOne({"key": "yt:" + video_id}, {
                 "$set": track,
-                "$addToSet": {"languages": language, "mood_tags": {"$each": tags}},
+                "$addToSet": added_tags,
             }, upsert=True))
         if writes:
             added += collection.bulk_write(writes, ordered=False).upserted_count
@@ -306,9 +377,21 @@ def expand(catalog, limit=8):
 
 def start_expansion(catalog):
     def run():
+        initialized = False
         while True:
             try:
-                expand(catalog, limit=8)
+                if not initialized:
+                    maintain_catalog(catalog)
+                    initialized = True
+            except Exception as exc:
+                LOG.warning("Catalog indexes: %s", type(exc).__name__)
+            try:
+                refresh_catalog(catalog)
+            except Exception as exc:
+                LOG.warning("Video refresh: %s", type(exc).__name__)
+            try:
+                if os.getenv("DISABLE_REGIONAL_CATALOG") != "1":
+                    expand(catalog, limit=8)
             except Exception as exc:
                 LOG.warning("Regional catalog refresh stopped: %s", type(exc).__name__)
             threading.Event().wait(3600)

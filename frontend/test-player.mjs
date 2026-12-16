@@ -1,0 +1,71 @@
+// Standalone integration smoke test. Run with node test-player.mjs in frontend.
+import { build } from "vite";
+import { execFile } from "node:child_process";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+
+const dir = await mkdtemp(join(tmpdir(), "echomood-test-"));
+const bundle = await build({
+  configFile:false, logLevel:"error", define:{"process.env.NODE_ENV": '"production"'},
+  plugins:[{name:"fixture",resolveId(id){ if(id.endsWith("fixture.jsx")) return process.cwd().replaceAll("\\","/")+"/fixture.jsx"; },
+    load(id){ if(id.endsWith("/fixture.jsx")) return `
+      import React from "react";
+      import {createRoot} from "react-dom/client";
+      import axios from "axios";
+      import Player from "./src/components/GlobalPlayer";
+      import ListeningRoom from "./src/components/ListeningRoom";
+      import {SongCatalog} from "./src/components/MusicDiscovery";
+      const queue=Array.from({length:8}, (_,i)=>({track_name:"Track "+i, artist_name:"Band",
+        file_url:"https://www.youtube.com/watch?v=abcdefghij"+i}));
+      axios.get=async url=>({data:url.endsWith("/weekly") ?
+        {total:7,previous:5,days:[{date:"2026-01-01",plays:7}],artists:[["Band",7]],moods:[["calm",7]]}
+        : {tracks:queue,albums:[],total:8}});
+      window.YT={Player:class {
+        constructor(id,options){setTimeout(()=>{options.events.onError(); options.events.onError()},20)}
+        destroy(){}
+        pauseVideo(){}
+        playVideo(){}
+        setVolume(){}
+      }};
+      const root=createRoot(document.getElementById("app"));
+      let n=0;
+      const show=guest=>root.render(<Player key={String(guest)} queue={queue} currentTrackIndex={n}
+          isGuest={guest} repeatMode={0} playNext={()=>{n++;show(false)}}/>);
+      const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+      async function test(){
+        show(true);
+        await wait(1500);
+        if(n!==0 || !document.body.textContent.includes("Playback stopped")) throw Error("guest advanced");
+        show(false);
+        await wait(7800);
+        if(n!==5 || !document.body.textContent.includes("Playback stopped")) throw Error("skip count "+n);
+        root.render(<ListeningRoom isLiked={()=>false}/>);
+        await wait(300);
+        Array.from(document.querySelectorAll("button")).find(b=>b.textContent==="History").click();
+        await wait(400);
+        if(!document.body.textContent.includes("7 plays")) throw Error("stats");
+        root.render(<SongCatalog renderTrack={t=><i key={t.file_url}>{t.track_name}</i>}/>);
+        await wait(400);
+        const input=document.querySelector("input[type=search]");
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,"tra");
+        input.dispatchEvent(new Event("input",{bubbles:true}));
+        await wait(800);
+        if(!document.querySelector("datalist option")) throw Error("autocomplete");
+        document.title="PASS";
+      }
+      test().catch(e=>document.title="FAIL "+e.message);
+    `; }}],
+  build:{write:false,lib:{entry:"fixture.jsx",formats:["iife"],name:"testApp"}}
+});
+const html=join(dir,"index.html");
+await writeFile(join(dir,"test.js"),bundle[0].output[0].code);
+await writeFile(html,'<title>pending</title><div id="app"></div><script>window.onerror=m=>document.title=m</script><script src="test.js"></script>');
+const {stdout}=await promisify(execFile)(process.env.CHROME_BIN || "C:/Program Files/Google/Chrome/Application/chrome.exe",
+  ["--headless","--no-first-run","--disable-background-networking","--user-data-dir="+join(dir,"profile"),
+   "--virtual-time-budget=15000","--dump-dom",pathToFileURL(html).href],{timeout:50000,windowsHide:true});
+const result=stdout.match(/<title>(.*?)<\/title>/)?.[1];
+console.log(result);
+if(result!=="PASS") process.exitCode=1;

@@ -24,14 +24,14 @@ function isYouTube(url) {
 const videoLookups = new Map();
 const lookupKey = (t) => `${t?.track_name || ""}|${t?.artist_name || ""}`.toLowerCase();
 
-function resolveVideo(track) {
+function resolveVideo(track, prefetch = false) {
   if (/^[A-Za-z0-9_-]{11}$/.test(track.video_id || "")) {
     return Promise.resolve({ videoId: track.video_id });
   }
   const key = lookupKey(track);
   if (!videoLookups.has(key)) {
     videoLookups.set(key, axios
-      .get("http://localhost:5000/api/music/resolve", { params: { track: track.track_name, artist: track.artist_name || "" } })
+      .get("http://localhost:5000/api/music/resolve", { params: { track: track.track_name, artist: track.artist_name || "", prefetch: prefetch ? 1 : 0 }, timeout: 15000 })
       .then((res) => {
         if (res.data?.video_id) return { videoId: res.data.video_id };
         if (res.data?.reason !== "not_found") videoLookups.delete(key);
@@ -62,6 +62,7 @@ export default function GlobalPlayer({
   playPrevious,
   username,
   isShuffle,
+  isEndlessSession,
   setIsShuffle,
   repeatMode,
   setRepeatMode,
@@ -159,8 +160,29 @@ export default function GlobalPlayer({
   // Latest props for long-lived YouTube player callbacks (which are created once per video)
   const latestRef = useRef({ playNext, repeatMode, queueLength: queue.length });
   useEffect(() => {
-    latestRef.current = { playNext, repeatMode, queueLength: queue.length };
+    latestRef.current = { playNext, repeatMode, queueLength: queue.length, isGuest,
+      canAdvance: currentTrackIndex + 1 < queue.length || isEndlessSession ||
+        (queue.length > 1 && (repeatMode === 1 || isShuffle)) };
   });
+
+  const skipTimer = useRef(null);
+  const recover = useCallback((reason) => {
+    if (advanceTriggeredRef.current) return;
+    advanceTriggeredRef.current = true;
+    setPlaybackSource("unavailable");
+    setIsPlaying(false);
+    const state = latestRef.current;
+    if (!state.isGuest && state.canAdvance && autoSkipsRef.current < MAX_AUTO_SKIPS) {
+      autoSkipsRef.current += 1;
+      setUnavailableNote(UNAVAILABLE_MESSAGES[reason] || "Unavailable here, skipping...");
+      skipTimer.current = setTimeout(() => latestRef.current.playNext(), 1100);
+    } else {
+      setUnavailableNote(reason === "quota" ? "Daily lookup limit reached. Try a saved song."
+        : "Playback stopped. Choose another song.");
+    }
+  }, []);
+
+  useEffect(() => () => clearTimeout(skipTimer.current), [trackUrl, currentTrackIndex]);
 
   // Web Audio API refs for Equalizer and Spatializer
   const audioCtxRef = useRef(null);
@@ -337,25 +359,38 @@ export default function GlobalPlayer({
   useEffect(() => {
     if (!isExternal || !resolvedUrl) return;
 
+    let disposed = false;
+    const timer = setTimeout(() => recover("timeout"), 18000);
     const initPlayer = () => {
+      if (disposed) return;
       if (!window.YT || !window.YT.Player) return;
       
-      const videoIdMatch = resolvedUrl.match(/watch\?v=([^&]+)/) || resolvedUrl.match(/embed\/([^?]+)/);
+      const videoIdMatch = resolvedUrl.match(/(?:[?&]v=|youtu\.be\/|embed\/|shorts\/)([\w-]{11})/);
       const videoId = videoIdMatch ? videoIdMatch[1] : null;
 
-      if (videoId && !ytPlayerRef.current) {
+      if (!videoId) { clearTimeout(timer); recover("video"); return; }
+      if (!ytPlayerRef.current) {
         ytPlayerRef.current = new window.YT.Player('yt-player-container', {
           height: '100%',
           width: '100%',
           videoId: videoId,
           playerVars: { autoplay: 1, controls: 0, playsinline: 1, origin: window.location.origin, enablejsapi: 1 },
           events: {
+            onError: () => {
+              clearTimeout(timer);
+              if (!disposed) recover("video");
+            },
             onReady: (event) => {
+              clearTimeout(timer);
+              if (disposed || advanceTriggeredRef.current) return;
               event.target.setVolume(isMuted ? 0 : volume * 100);
               event.target.playVideo();
             },
             onStateChange: (event) => {
+              if (disposed || advanceTriggeredRef.current) return;
               if (event.data === window.YT.PlayerState.PLAYING) {
+                autoSkipsRef.current = 0;
+                setUnavailableNote("");
                 setIsPlaying(true);
                 setDuration(event.target.getDuration());
                 try {
@@ -401,6 +436,9 @@ export default function GlobalPlayer({
     }
 
     return () => {
+      disposed = true;
+      clearTimeout(timer);
+      if (window.onYouTubeIframeAPIReady === initPlayer) window.onYouTubeIframeAPIReady = undefined;
       if (ytPlayerRef.current && ytPlayerRef.current.destroy) {
         ytPlayerRef.current.destroy();
         ytPlayerRef.current = null;
@@ -438,7 +476,7 @@ export default function GlobalPlayer({
           setIsPlaying(true);
         })
         .catch(() => {
-          if (!controller.signal.aborted) setAudioError(true);
+          if (!controller.signal.aborted) recover("file");
         });
       return () => {
         controller.abort();
@@ -460,34 +498,19 @@ export default function GlobalPlayer({
     // (no 30-second previews), up to MAX_AUTO_SKIPS in a row so a bad run can't loop forever.
     setIsLoadingYoutube(true);
     let cancelled = false;
-    let skipTimer;
     resolveVideo(currentTrack).then(({ videoId, reason }) => {
       if (cancelled) return;
       setIsLoadingYoutube(false);
       if (videoId) {
-        autoSkipsRef.current = 0;
         setUnavailableNote("");
         setResolvedUrl(`https://www.youtube.com/watch?v=${videoId}`);
         setPlaybackSource("video");
         setIsPlaying(true);
         return;
       }
-      setPlaybackSource("unavailable");
-      setIsPlaying(false);
-      const { playNext: next, queueLength } = latestRef.current;
-      const canSkip = !isGuest && queueLength > 1 && autoSkipsRef.current < MAX_AUTO_SKIPS;
-      if (canSkip) {
-        autoSkipsRef.current += 1;
-        setUnavailableNote(UNAVAILABLE_MESSAGES[reason] || "Couldn't load this song, skipping");
-        skipTimer = setTimeout(() => next(), 1200);
-      } else {
-        autoSkipsRef.current = 0;
-        setUnavailableNote(reason === "quota"
-          ? "Today's new-song limit is reached. Songs played before still work."
-          : "This song isn't available in full right now.");
-      }
+      recover(reason);
     });
-    return () => { cancelled = true; clearTimeout(skipTimer); };
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trackUrl, currentTrackIndex]);
 
@@ -518,10 +541,10 @@ export default function GlobalPlayer({
   // Halfway through a song, look up the next one so it starts instantly
   const pastHalfway = duration > 0 && currentTime > duration / 2;
   useEffect(() => {
-    if (!pastHalfway) return;
+    if (!pastHalfway || isGuest || isShuffle || repeatMode === 2) return;
     const next = queue[currentTrackIndex + 1];
-    if (next?.track_name && !isYouTube(next.file_url || next.preview_url) && !(next.file_url || "").includes("/api/vault/")) resolveVideo(next);
-  }, [pastHalfway, queue, currentTrackIndex]);
+    if (next?.track_name && !isYouTube(next.file_url || next.preview_url) && !(next.file_url || "").includes("/api/vault/")) resolveVideo(next, true);
+  }, [pastHalfway, queue, currentTrackIndex, isGuest, isShuffle, repeatMode]);
 
   // Pause local audio when switching to external/YouTube
   useEffect(() => {
@@ -999,7 +1022,8 @@ export default function GlobalPlayer({
             playNext();
           }
         }}
-        onError={() => setAudioError(true)}
+        onPlaying={() => { autoSkipsRef.current = 0; setUnavailableNote(""); }}
+        onError={() => { if (!isExternal && resolvedUrl) { setAudioError(true); recover("file"); } }}
       />
 
       {/* YouTube player. YouTube's terms require it to stay visible (min 200x200), so it is

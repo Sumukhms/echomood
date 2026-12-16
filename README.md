@@ -117,3 +117,13 @@ Install the backend requirements and `ai-models/requirements-test.txt` before ru
 ## YouTube budgets
 
 The API and regional import commands share daily counters in MongoDB's `youtube_usage` collection. Days start at midnight in America/Los_Angeles. Searches stop at 90 calls, with background searches stopping at 55. Other supported list requests stop at 9,000 units and background reads stop at 5,500. Each page and retry reserves its own allowance before sending. The counters cannot include requests made outside this code or previous unmetered list requests. Check project usage before rolling out mid-day.
+
+## Catalog maintenance, shared rooms and weekly insights
+
+While the backend is running with YouTube prefill enabled, the maintenance worker checks up to 2,500 regional entries at startup and hourly, starting at age 25 days. The worker uses the background list budget. MongoDB expires regional records and lookup cache entries at 30 days, even when the app sleeps. Long outages or exhausted quota can therefore shrink the catalog. User playlists, Vault files and listening events have separate lifecycles.
+
+The first startup backfills a word index for catalog search. Type two characters for suggestions. Close spelling matches use a bounded sample with the same first two characters. When YouTube provides a recognized audio language it takes priority over playlist labels. Otherwise language labels remain estimates.
+
+Party rooms can be rejoined with the six-character code. The account that created the room retains host controls. Rooms expire after 24 hours without host sync, joins or room updates. History shows the last seven UTC dates and the previous seven for comparison. A play counts after five seconds.
+
+Run backend tests with the test dependencies installed. For the browser integration test, run `node test-player.mjs` from frontend with Chrome installed (set CHROME_BIN if needed). It uses test data and simulated YouTube events.

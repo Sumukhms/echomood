@@ -49,6 +49,13 @@ class PlaybackCatalogTests(unittest.TestCase):
         self.assertEqual(len(self.calls), 2)
         self.assertEqual(self.cat.searches_today(), 2)
 
+    def test_player_prefetch_preserves_manual_searches(self):
+        for i in range(6):
+            self.cat.resolve(f"Prefetch{i}", "X", background=True)
+        self.assertEqual(self.cat.resolve("Manual", "X", background=True)["reason"], "quota")
+        self.answer["Manual"] = "VID2"
+        self.assertEqual(self.cat.resolve("Manual", "X")["video_id"], "VID2")
+
     def test_daily_budget_stops_searches(self):
         for i in range(10):
             self.cat.resolve(f"Song{i}", "X")

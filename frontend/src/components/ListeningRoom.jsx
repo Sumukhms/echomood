@@ -53,6 +53,7 @@ export default function ListeningRoom({ username, onPlayTrack, currentTrack, isL
   }, [artistRequest, stack]);
 
   const history = useResource("/listening/history", historyRevision + revision);
+  const weekly = useResource(page.type === "history" ? "/listening/weekly" : null, historyRevision + revision);
   const releases = useResource("/music/releases", revision);
   const path = page.type === "album" ? "/music/album/" + page.id :
     page.type === "artist" ? "/music/artist?" + new URLSearchParams(page.id ? { id: page.id } : { name: page.name }) : null;
@@ -118,6 +119,8 @@ export default function ListeningRoom({ username, onPlayTrack, currentTrack, isL
         <div className="room-title"><h2 className="section-title">Listening history</h2>
           {!!recent.length && <button onClick={clear}>Clear history</button>}</div>
         {history.data && !recent.length && <p>Listen to a song for five seconds to see it here.</p>}
+        {weekly.error && <p role="alert">{weekly.error} <button onClick={refresh}>Retry</button></p>}
+        {weekly.data && recent.length > 0 && <WeeklyStats stats={weekly.data} />}
         {list(recent)}
       </>}
       {(path || page.type === "mix") && <button className="btn-ghost mb-4" onClick={() => setStack(old => old.slice(0,-1))}>← Back</button>}
@@ -139,4 +142,26 @@ export default function ListeningRoom({ username, onPlayTrack, currentTrack, isL
       {page.type !== "mix" && !active.data && <p role="status" className="text-zinc-400 py-4">{active.error || "Loading music…"} {active.error && <button onClick={refresh} className="text-gold-400">Retry</button>}</p>}
     </section>
   );
+}
+
+function WeeklyStats({ stats }) {
+  const peak = Math.max(1, ...stats.days.map(d => d.plays));
+  return <section className="weekly-stats" aria-label="Last seven days, UTC">
+    <div>
+      <h3>Last 7 days · UTC</h3>
+      <strong>{stats.total} plays</strong>
+      <small>{stats.previous} in the previous 7 days</small>
+      <div className="play-bars">
+        {stats.days.map(d => <div key={d.date} title={d.date + " · " + d.plays + " plays"}>
+          <b>{d.plays}</b><i style={{height: (d.plays / peak * 46 + 2) + "px"}} />
+          <span>{new Date(d.date).toLocaleDateString(undefined, {weekday:"short",timeZone:"UTC"})}</span>
+        </div>)}
+      </div>
+    </div>
+    {[["Top artists & channels", stats.artists], ["Most played moods", stats.moods]].map(([heading, items]) =>
+      <div key={heading}><h3>{heading}</h3>
+        {items.map(([label,count]) => <p key={label}><span title={label}>{label}</span><b>{count}</b></p>)}
+        {!items.length && <small>No tagged plays this week.</small>}
+      </div>)}
+  </section>;
 }

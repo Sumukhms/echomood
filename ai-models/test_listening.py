@@ -59,6 +59,20 @@ class ListeningTests(unittest.TestCase):
         self.client.delete(api+"history")
         self.assertEqual(self.client.get(api+"history").json["tracks"], [])
 
+    def test_weekly_private_and_repeat_penalty(self):
+        api = "/api/listening/"
+        track = self.client.get(api+"daily").json["tracks"][0]
+        for i in range(105):
+            self.client.post(api+"play", json={"event": "test-evt-"+str(i), "track": track})
+        summary = self.client.get(api+"weekly").json
+        self.assertEqual(summary["total"], 105)
+        self.assertEqual(summary["artists"], [[track["artist_name"], 105]])
+        self.assertEqual(summary["moods"], [["happy", 105]])
+        self.assertEqual(self.client.get(api+"weekly", headers={"User": "bob"}).json["total"], 0)
+        self.assertNotIn(track, self.client.get(api+"daily").json["tracks"])
+        self.client.delete(api+"history")
+        self.assertEqual(self.client.get(api+"weekly").json["total"], 0)
+
     def test_preferences_and_followup(self):
         daily = self.client.get("/api/listening/daily").json["tracks"]
         self.assertEqual(len(daily), 18)
