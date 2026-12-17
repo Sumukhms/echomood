@@ -1,0 +1,122 @@
+"""Private operational metrics. No raw error messages, URLs, recordings or song titles."""
+import hashlib
+import hmac
+import os
+import re
+from collections import Counter
+from datetime import datetime, timedelta
+
+from flask import Blueprint, g, jsonify, request
+from pymongo.database import Database
+from pymongo.errors import PyMongoError
+
+from mood_journey import POINTS
+from regional_catalog import LANGUAGES
+
+EVENTS = ("visit", "start", "skip", "failure", "browser", "promise", "render")
+REASONS = ("file", "video", "timeout", "quota", "not_found", "error", "not_configured")
+
+
+def is_admin(db, username):
+    user = db.users.find_one({"username": username})
+    return bool(user and db.dashboard_admins.find_one({"_id": user["_id"], "enabled": True}))
+
+
+def operations(db, catalog, limiter):
+    api = Blueprint("operations", __name__, url_prefix="/api")
+    daily = db["usage_daily"]
+    faults = db["error_daily"]
+    if isinstance(db, Database):
+        for collection in (daily, faults, db.catalog_samples):
+            collection.create_index("at", expireAfterSeconds=35 * 86400)
+
+    def fault(kind):
+        now = datetime.utcnow()
+        faults.update_one({"_id": now.date().isoformat()+"."+kind},
+                          {"$inc": {"count": 1}, "$set": {"at": now, "kind": kind}}, upsert=True)
+
+    @api.after_app_request
+    def server_errors(response):
+        if response.status_code >= 500:
+            try:
+                fault("server / " + (request.endpoint or "unknown") + " / " + str(response.status_code))
+            except PyMongoError:
+                pass
+        return response
+
+    @api.post("/usage")
+    @limiter.limit("240 per minute", key_func=lambda: g.username, exempt_when=lambda: request.method == "OPTIONS")
+    def usage():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or data.get("kind") not in EVENTS:
+            return jsonify(message="Invalid event"), 400
+        kind = data["kind"]
+        if kind in ("browser", "promise", "render"):
+            fault(kind)
+            return "", 204
+        now = datetime.utcnow()
+        visitor = hmac.new(os.environ["JWT_SECRET"].encode(),
+                           ("usage-v1:"+g.username).encode(), hashlib.sha256).hexdigest()
+        increment = {kind: 1}
+        if kind == "failure":
+            reason = data.get("reason")
+            fault("player / " + (reason if reason in REASONS else "unknown"))
+        if kind == "start":
+            ms = data.get("firstMs")
+            if type(ms) is int and 0 < ms <= 3600000:
+                increment.update(firstMs=ms, samples=1)
+            mood = data.get("mood")
+            if isinstance(mood, str) and mood in POINTS:
+                increment["moods."+mood] = 1
+            language = data.get("language")
+            vid = data.get("video")
+            if language not in LANGUAGES and isinstance(vid, str) and re.fullmatch(r"[\w-]{11}", vid):
+                song = db.discovery.find_one({"video_id": vid})
+                language = next(iter((song or {}).get("languages") or []), None)
+            if language in LANGUAGES:
+                increment["languages."+language] = 1
+        daily.update_one({"_id": now.date().isoformat()+visitor}, {
+            "$setOnInsert": {"at": now, "visitor": visitor}, "$inc": increment}, upsert=True)
+        return "", 204
+
+    @api.get("/admin/overview")
+    @limiter.limit("30 per minute", key_func=lambda: g.username, exempt_when=lambda: request.method == "OPTIONS")
+    def overview():
+        if not is_admin(db, g.username):
+            return jsonify(message="Admin access required"), 403
+        today = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+        week = today - timedelta(days=6)
+        prior = week - timedelta(days=7)
+        active, before, totals = set(), set(), Counter()
+        moods, languages, errors = Counter(), Counter(), Counter()
+        trend = {(week+timedelta(days=i)).date().isoformat(): 0 for i in range(7)}
+        for row in daily.find({"at": {"$gte": prior}}):
+            if row["at"] < week:
+                before.add(row["visitor"])
+                continue
+            active.add(row["visitor"])
+            trend[row["at"].date().isoformat()] += 1
+            for key in ("start", "failure", "skip", "firstMs", "samples"):
+                totals[key] += row.get(key, 0)
+            moods.update(row.get("moods", {}))
+            languages.update(row.get("languages", {}))
+        for row in faults.find({"at": {"$gte": week}}):
+            errors[row["kind"]] += row["count"]
+        # Count each rated mix once even when several songs were rated together.
+        ratings = {}
+        for row in db.listening.find({"at": {"$gte": week}, "rating": {"$in": ["better","same","worse"]}, "track.mix_id": {"$exists": True}},
+                                     {"track.mix_id": 1, "rating": 1}):
+            ratings[row["track"]["mix_id"]] = row["rating"]
+        samples = list(db.catalog_samples.find({"at": {"$gte": week}}).sort("at", 1))
+        sizes = [s["size"] for s in samples if "size" in s]
+        size = db.discovery.count_documents({"matched": True})
+        budget = db.youtube_usage.find_one({"day": catalog._quota_day()}) or {}
+        return jsonify(active=len(active), daily=trend, previous=len(before), returned=len(before & active),
+            starts=totals["start"], failed=totals["failure"], skips=totals["skip"],
+            firstSeconds=round(totals["firstMs"]/totals["samples"]/1000, 1) if totals["samples"] else None,
+            samples=totals["samples"], moods=moods.most_common(6), languages=languages.most_common(6),
+            errors=errors.most_common(12), ratings=Counter(ratings.values()), size=size,
+            growth=size-sizes[0] if sizes else None, removed=sum(s.get("removed", 0) for s in samples),
+            searches=budget.get("count", 0), reads=budget.get("list_units", 0))
+
+    return api

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import axios from 'axios';
 
+import { SharingControl } from "./Admin";
 import { LANGUAGES } from "./languages";
 
 function RecoveryCodeSettings() {
@@ -144,6 +145,7 @@ export default function Profile({ username, userProfile, onProfileUpdate, onLogo
         </div>
       </div>
 
+      <SharingControl />
       {/* Privacy Section */}
       <div className="card-pad">
         <h2 className="section-title mb-4">Privacy &amp; community</h2>

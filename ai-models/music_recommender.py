@@ -1,48 +1,6 @@
 import random
 import requests
 
-def fetch_jiosaavn_category(query, limit=10):
-    tracks = []
-    import time
-    for attempt in range(3):
-        try:
-            search_url = f"https://www.jiosaavn.com/api.php?__call=search.getResults&q={requests.utils.quote(query)}&n={limit}&p=1&_format=json&_marker=0&ctx=web6dot0"
-            search_res = requests.get(search_url, timeout=5)
-            search_res.raise_for_status()
-            search_data = search_res.json()
-            
-            results = search_data.get("results", [])
-            if not results:
-                return []
-                
-            pids = ",".join([item["id"] for item in results if "id" in item])
-            details_url = f"https://www.jiosaavn.com/api.php?__call=song.getDetails&pids={pids}&_format=json&_marker=0&ctx=web6dot0"
-            details_res = requests.get(details_url, timeout=5)
-            details_res.raise_for_status()
-            details_data = details_res.json()
-            
-            for song in details_data.get("songs", []):
-                title = song.get("title", "").replace("&quot;", '"')
-                artist = song.get("more_info", {}).get("singers", song.get("subtitle", "Unknown")).replace("&quot;", '"')
-                vlink = song.get("vlink")
-                image = song.get("image", "").replace("150x150", "500x500").replace("50x50", "500x500")
-                
-                if vlink and title:
-                    tracks.append({
-                        "track_name": title,
-                        "artist_name": artist,
-                        "preview_url": vlink,
-                        "file_url": vlink,
-                        "cover_url": image,
-                        "is_external": False,
-                        "source": "JioSaavn"
-                    })
-            break # Success, exit retry loop
-        except Exception as e:
-            print(f"Attempt {attempt+1} - Error fetching {query} from JioSaavn: {e}")
-            time.sleep(1)
-    return tracks
-
 class RegionalMusicRecommender:
     def __init__(self):
         print("Initializing Global Music API (iTunes)...")
@@ -137,17 +95,7 @@ class RegionalMusicRecommender:
             except Exception as e:
                 print(f"Error: {e}")
                 
-            # Fetch JioSaavn if it's an Indian language
-            saavn_tracks = []
-            if country_code == 'IN':
-                print(f"Fetching from JioSaavn for query: {search_query}")
-                raw_saavn = fetch_jiosaavn_category(search_query, limit=20)
-                for t in raw_saavn:
-                    if (t.get("track_name") or "").casefold() not in skipped:
-                        t["mood"] = mood
-                        saavn_tracks.append(t)
-                        
-            merged = itunes_tracks + saavn_tracks
+            merged = itunes_tracks
             random.shuffle(merged)
             
             # Deduplicate by track name and limit images
@@ -165,4 +113,4 @@ class RegionalMusicRecommender:
                     all_tracks.append(track)
                     
         random.shuffle(all_tracks)
-        return all_tracks
+        return all_tracks[:limit]

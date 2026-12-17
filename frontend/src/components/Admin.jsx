@@ -1,0 +1,63 @@
+import { useState } from "react";
+import { useResource } from "./useMusic";
+import { sharing } from "../usage";
+
+export function SharingControl() {
+  const [enabled, setEnabled] = useState(sharing);
+  return <label className="block mb-5 text-sm text-zinc-300">
+    <input type="checkbox" checked={enabled} disabled={navigator.globalPrivacyControl === true}
+      onChange={e => {
+        localStorage.setItem("echo_usage", e.target.checked ? "on" : "off");
+        setEnabled(e.target.checked);
+      }} /> Share usage and error counts on this browser
+    <span className="block text-xs mt-2 text-zinc-400">Playback timing, skips, mood and language counts help improve EchoMood. Daily counts use a coded identifier and expire after 35 days. No recordings or error text. Listening history and mix ratings are separate.</span>
+  </label>;
+}
+
+const number = n => n == null ? "—" : n.toLocaleString();
+const percent = (n, total) => total ? Math.round(n / total * 100) + "%" : "—";
+
+function Ranking({ title, rows }) {
+  const peak = Math.max(1, ...rows.map(row => row[1]));
+  return <section className="ops-panel"><h3>{title}</h3>
+    {!rows.length && <p>No events recorded</p>}
+    {rows.map(([label, count]) => <div className="ops-row" key={label}>
+      <span>{label}</span><b>{number(count)}</b>
+      <meter min="0" max={peak} value={count} aria-label={label} />
+    </div>)}
+  </section>;
+}
+
+export default function Admin() {
+  const [revision, refresh] = useState(0);
+  const {data:d, error} = useResource("/admin/overview", revision);
+  const days = Object.entries(d?.daily || {}).sort();
+  const cards = d && [
+    ["Active today", number(days.at(-1)?.[1]), "Signed-in accounts"],
+    ["Active this week", number(d.active), "Last 7 days"],
+    ["Returned this week", percent(d.returned,d.previous), d.returned+" of "+d.previous+" prior active accounts"],
+    ["First playback", d.firstSeconds == null ? "—" : d.firstSeconds+"s", "Mean of "+d.samples+" page loads with playback"],
+    ["Songs started", number(d.starts), "Confirmed player starts"],
+    ["Early skips", percent(d.skips,d.starts), d.skips+" manual skips under 30s"],
+    ["Playback failures", number(d.failed), "Includes failed lookups"],
+    ["Catalog videos", number(d.size), (d.growth == null ? "No baseline" : (d.growth>=0?"+":"")+number(d.growth)+" since first sample")+" · "+d.removed+" unavailable removed"],
+    ["YouTube searches", number(d.searches)+" / 90", "Today · Pacific time"],
+    ["Other YouTube reads", number(d.reads)+" / 9,000", "Today · Pacific time"],
+  ];
+  return <section className="ops" aria-label="Admin dashboard">
+    <div className="room-title"><h1 className="section-title">Admin dashboard</h1>
+      <button className="btn-secondary" onClick={()=>refresh(v=>v+1)}>Refresh</button></div>
+    <p className="text-sm text-zinc-400">Last 7 UTC dates, including today. Return rate compares the preceding 7 dates. Usage starts at rollout and excludes opted-out browsers.</p>
+    {error ? <p role="alert">{error}</p> : !d ? <p role="status">Loading metrics…</p> : <>
+      <div className="ops-grid">{cards.map(([title,value,note])=><div className="ops-panel" key={title}>
+        <h3>{title}</h3><strong>{value}</strong><p>{note}</p></div>)}</div>
+      <div className="ops-grid ops-detail">
+        <Ranking title="Daily active accounts" rows={days} />
+        <Ranking title="Mix ratings" rows={["better","same","worse"].map(k=>[k,d.ratings[k]||0])} />
+        <Ranking title="Most played moods" rows={d.moods} />
+        <Ranking title="Top languages" rows={d.languages} />
+        <Ranking title="Error reports" rows={d.errors} />
+      </div>
+    </>}
+  </section>;
+}

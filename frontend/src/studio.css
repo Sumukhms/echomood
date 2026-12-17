@@ -82,3 +82,14 @@
 .weekly-stats p span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-transform:capitalize}
 .play-bars {display:flex;align-items:end;justify-content:space-between;margin-top:14px;font-size:11px;text-align:center}
 .play-bars i {display:block;margin:4px auto;background:#eeba6c;width:12px;border-radius:6px}
+
+.ops {max-width:1200px;margin:auto;padding:1rem 0 6rem}
+.ops-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:14px;margin-top:20px}
+.ops-detail {grid-template-columns:repeat(auto-fit,minmax(min(100%,285px),1fr))}
+.ops-panel {border-radius:18px;padding:20px;background:linear-gradient(135deg,#26221e,#18181b);border:1px solid #ffffff15;min-width:0}
+.ops-panel h3 {color:#f5c77f;font-weight:600;font-size:14px;margin-bottom:14px}
+.ops-panel strong {font-size:clamp(20px,2.1vw,28px);font-variant-numeric:tabular-nums}
+.ops-panel p {font-size:12px;margin-top:6px;color:#c0bbb6}
+.ops-row {display:grid;grid-template-columns:1fr auto;gap:3px 12px;margin-top:10px;font-size:14px;overflow-wrap:anywhere}
+.ops-row meter {display:block;width:100%;grid-column:1/-1;height:10px}
+.ops-row meter::-webkit-meter-optimum-value {background:#f2bd69}

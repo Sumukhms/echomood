@@ -2,14 +2,32 @@ name: EchoMood CI/CD Pipeline
 
 on:
   push:
-    branches: [ main, master, sumukh ]
   pull_request:
-    branches: [ main, master, sumukh ]
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install test dependencies
+        run: |
+          grep -Ei '^(Flask|flask-cors|Flask-Limiter|PyJWT|python-dotenv|requests|tzdata|mongita|SpeechRecognition|pymongo|pydub|Werkzeug)(\[mongodb\])?==' ai-models/requirements.txt > /tmp/test-deps.txt
+          python -m pip install -r /tmp/test-deps.txt -r ai-models/requirements-test.txt
+      - name: Isolated backend tests
+        run: python -m unittest discover -s ai-models -v
+        env:
+          MONGO_URI: ''
+          YOUTUBE_API_KEY: ''
+          DISABLE_YOUTUBE_PREFILL: '1'
+
   frontend-check:
     runs-on: ubuntu-latest
     steps:
@@ -34,6 +52,10 @@ jobs:
           npm run build
         env:
           VITE_API_BASE_URL: http://localhost:5000
+
+      - name: Browser smoke tests
+        working-directory: frontend
+        run: CHROME_BIN="$(command -v google-chrome)" node test-player.mjs
 
   docker-build-test:
     runs-on: ubuntu-latest

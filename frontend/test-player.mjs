@@ -15,6 +15,8 @@ const bundle = await build({
       import React from "react";
       import {createRoot} from "react-dom/client";
       import axios from "axios";
+      import Admin, {SharingControl} from "./src/components/Admin";
+      import {report} from "./src/usage";
       import Player from "./src/components/GlobalPlayer";
       import ListeningRoom from "./src/components/ListeningRoom";
       import {SongCatalog} from "./src/components/MusicDiscovery";
@@ -54,6 +56,22 @@ const bundle = await build({
         input.dispatchEvent(new Event("input",{bubbles:true}));
         await wait(800);
         if(!document.querySelector("datalist option")) throw Error("autocomplete");
+        const events=[];
+        axios.post=async (url,event)=>events.push(event);
+        sessionStorage.setItem("echomood_session",JSON.stringify({username:"demo",token:"test"}));
+        localStorage.setItem("echo_usage","on");
+        report("visit");report("visit");report("start",{});report("start",{});
+        if(events.length!==3 || !events[1].firstMs || events[2].firstMs) throw Error("first play");
+        axios.get=async()=>({data:{daily:{"2026-12-01":5},active:5,previous:4,returned:2,starts:10,
+          skips:1,failed:2,firstSeconds:3,samples:2,moods:[["happy",3]],languages:[["Tamil",4]],
+          errors:[["player / video",2]],ratings:{better:3},size:50000,growth:1,removed:3,searches:5,reads:90}});
+        root.render(<><Admin/><SharingControl/></>);
+        await wait(600);
+        const text=document.body.textContent;
+        if(!text.includes("50%") || !text.includes("Tamil") || !text.includes("player / video")) throw Error("dashboard");
+        document.querySelector("input[type=checkbox]").click();
+        report("browser");
+        if(events.length!==3) throw Error("opt out");
         document.title="PASS";
       }
       test().catch(e=>document.title="FAIL "+e.message);

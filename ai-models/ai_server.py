@@ -16,8 +16,7 @@ import os
 from bson import ObjectId
 import uuid
 import json
-import cv2
-import numpy as np
+from functools import lru_cache
 import time
 import requests
 import concurrent.futures
@@ -29,9 +28,7 @@ from playback_catalog import PlaybackCatalog, QuotaExhausted
 from database import MongoManager
 from music_recommender import RegionalMusicRecommender
 from voice_analyzer import VoiceEmotionAnalyzer
-from facial_analyzer import FacialEmotionAnalyzer
-from text_analyzer import ImprovedTextAnalyzer
-import audio_tagger
+from operations import is_admin, operations
 
 app = Flask(__name__)
 app.wsgi_app = ProxyFix(
@@ -56,8 +53,13 @@ if os.getenv("DISABLE_YOUTUBE_PREFILL") != "1":
         start_expansion(catalog)
     catalog.start_prefill()
 voice_analyzer = VoiceEmotionAnalyzer(device_id=None)
-face_analyzer = FacialEmotionAnalyzer()
-text_analyzer = ImprovedTextAnalyzer()
+@lru_cache(maxsize=1)
+def get_face_analyzer():
+    from facial_analyzer import FacialEmotionAnalyzer
+    return FacialEmotionAnalyzer()
+
+
+app.register_blueprint(operations(db_manager.db, catalog, limiter))
 app.register_blueprint(pages(db_manager))
 listening_api, personal_mix = listening_pages(db_manager, catalog, voice_analyzer)
 app.register_blueprint(listening_api)
@@ -102,7 +104,6 @@ PREVIEW_HOSTS = {
     "audio-ssl.itunes.apple.com",
     "audio.itunes.apple.com",
     "audio-ssl.mzstatic.com",
-    "jiotunepreview.jio.com",
 }
 
 
@@ -146,7 +147,7 @@ def proxy_audio():
 def get_profile():
     username = g.username
     profile_data = db_manager.get_user_profile(username)
-    return jsonify({"success": True, "preferences": profile_data["preferences"], "is_public": profile_data["is_public"]})
+    return jsonify({"success": True, "admin": is_admin(db_manager.db, username), "preferences": profile_data["preferences"], "is_public": profile_data["is_public"]})
 
 @app.route("/api/profile", methods=["POST"])
 def update_profile():
@@ -316,6 +317,8 @@ def analyze_face():
     image_file = request.files["image"]
     user_languages = _parse_languages(request.form)
 
+    import numpy as np
+    import cv2
     nparr = np.frombuffer(image_file.read(), np.uint8)
     frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
     if frame is None:
@@ -323,7 +326,7 @@ def analyze_face():
 
     username = g.username
 
-    result = face_analyzer.analyze_frame(frame)
+    result = get_face_analyzer().analyze_frame(frame)
     if not result.get("success"):
         # Fallback: no face detected
         detected_mood = "calm"
@@ -388,6 +391,7 @@ def upload_to_vault():
     with TemporaryDirectory(dir=app.config["UPLOAD_FOLDER"]) as folder:
         filepath = os.path.join(folder, unique_filename)
         audio_file.save(filepath)
+        import audio_tagger
         detected_tags = audio_tagger.analyze_audio_mood(filepath)
         if detected_tags is None:
             return jsonify(error="Choose a readable, nonempty audio file."), 415
@@ -546,60 +550,6 @@ def fetch_itunes_category(query, limit=20, country="US"):
             time.sleep(1)
     return tracks
 
-def get_jiosaavn_artist_image(query):
-    try:
-        url = f"https://www.jiosaavn.com/api.php?__call=search.getArtistResults&q={requests.utils.quote(query)}&n=1&p=1&_format=json&_marker=0&ctx=web6dot0"
-        res = requests.get(url, timeout=5).json()
-        results = res.get("results", [])
-        if results and "image" in results[0]:
-            img = results[0]["image"]
-            if "default" not in img:
-                return img.replace("50x50", "500x500").replace("150x150", "500x500")
-    except:
-        pass
-    return ""
-
-def fetch_jiosaavn_category(query, limit=10):
-    tracks = []
-    for attempt in range(3):
-        try:
-            search_url = f"https://www.jiosaavn.com/api.php?__call=search.getResults&q={requests.utils.quote(query)}&n={limit}&p=1&_format=json&_marker=0&ctx=web6dot0"
-            search_res = requests.get(search_url, timeout=5)
-            search_res.raise_for_status()
-            search_data = search_res.json()
-            
-            results = search_data.get("results", [])
-            if not results:
-                return []
-                
-            pids = ",".join([item["id"] for item in results if "id" in item])
-            details_url = f"https://www.jiosaavn.com/api.php?__call=song.getDetails&pids={pids}&_format=json&_marker=0&ctx=web6dot0"
-            details_res = requests.get(details_url, timeout=5)
-            details_res.raise_for_status()
-            details_data = details_res.json()
-            
-            for song in details_data.get("songs", []):
-                title = song.get("song", song.get("title", "")).replace("&quot;", '"')
-                artist = song.get("primary_artists", song.get("singers", song.get("subtitle", "Unknown"))).replace("&quot;", '"')
-                vlink = song.get("vlink") or song.get("media_preview_url")
-                image = song.get("image", "").replace("150x150", "500x500").replace("50x50", "500x500")
-                
-                if vlink and title:
-                    tracks.append({
-                        "track_name": title,
-                        "artist_name": artist,
-                        "preview_url": vlink,
-                        "file_url": vlink,
-                        "cover_url": image,
-                        "is_external": False,
-                        "source": "JioSaavn"
-                    })
-            break # Success, exit retry loop
-        except Exception as e:
-            print(f"Attempt {attempt+1} - Error fetching {query} from JioSaavn: {e}")
-            time.sleep(1)
-    return tracks
-
 @app.route("/api/library/home", methods=["GET"])
 def get_library_home():
     global HOME_CACHE
@@ -741,19 +691,8 @@ def get_library_home():
             artist_tracks = []
             
             def fetch_single_artist(artist_key):
-                res1 = fetch_itunes_category(f"{artist_key} best hits", limit=30, country=country_code)
-                res2 = fetch_jiosaavn_category(f"{artist_key}", limit=30) if country_code == "IN" else []
-                merged = res1 + res2
-                
-                artist_image = ""
-                if country_code == "IN":
-                    artist_image = get_jiosaavn_artist_image(artist_key)
-                
-                for t in merged:
-                    t["artist_name"] = artist_key
-                    if artist_image:
-                        t["artist_image_url"] = artist_image
-                return merged
+                tracks = fetch_itunes_category(artist_key, limit=30, country=country_code)
+                return [track for track in tracks if artist_key.casefold() in track["artist_name"].casefold()]
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=5) as executor:
                 results = executor.map(fetch_single_artist, selected_artists)
@@ -763,26 +702,21 @@ def get_library_home():
             # DO NOT shuffle artist_tracks so that priority languages remain at the top
             return title, artist_tracks
 
-        # Merge iTunes + JioSaavn tracks
-        if country_code == "IN":
-            # For Indian regional, Saavn is vastly superior
-            # Simplify the query to at most 2 words to ensure JioSaavn finds results (e.g. "Kannada lofi beats" -> "Kannada lofi")
-            words = query.split()
-            simple_query = " ".join(words[:2]) if len(words) >= 2 else query
-            saavn_tracks = fetch_jiosaavn_category(simple_query, limit=40)
-            
-            # iTunes ignores regional languages and returns Hindi Top Charts. 
-            # Only use iTunes for IN if the query explicitly asks for Hindi/Bollywood/Global.
-            if any(k in query.lower() for k in ["hindi", "bollywood", "global", "english"]):
-                itunes_tracks = fetch_itunes_category(query, limit=10, country="IN")
-            else:
-                itunes_tracks = []
-                
-            merged_tracks = saavn_tracks + itunes_tracks
-        else:
-            itunes_tracks = fetch_itunes_category(query, limit=30, country="US")
-            merged_tracks = itunes_tracks
-            
+        language = next((lang for lang in LANGUAGES if lang.lower() in query.lower().split()), "")
+        merged_tracks = []
+        if language and catalog.discovery is not None:
+            from regional_catalog import tags_for
+            match = {"languages": language, "matched": True}
+            moods = tags_for(query)
+            if moods:
+                match["mood_tags"] = {"$in": moods}
+            merged_tracks = list(catalog.discovery.aggregate([
+                {"$match": match}, {"$sample": {"size": 30}},
+                {"$project": {"_id": 0, "track_name": 1, "artist_name": 1, "file_url": 1,
+                              "cover_url": 1, "video_id": 1, "languages": 1, "mood_tags": 1}}]))
+        if not merged_tracks:
+            merged_tracks = fetch_itunes_category(query, limit=30, country=country_code)
+
         random.shuffle(merged_tracks)
         
         # Deduplicate by track name and limit repeated images

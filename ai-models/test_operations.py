@@ -1,0 +1,119 @@
+import os
+from threading import Lock
+import unittest
+from datetime import datetime, timedelta
+from unittest.mock import patch
+
+import mongomock
+from flask import Flask
+
+from account_auth import configure_account_auth
+from database import MongoManager
+from operations import operations
+from playback_catalog import PlaybackCatalog
+from regional_catalog import catalog_sample
+
+
+class OperationsTests(unittest.TestCase):
+    def setUp(self):
+        self.env = patch.dict(os.environ, {"JWT_SECRET": "test-secret-" * 5, "MONGO_URI": "",
+                                          "RATELIMIT_STORAGE_URI": "memory://"})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        self.db = mongomock.MongoClient().test
+        users = MongoManager.__new__(MongoManager)
+        users.registration_lock = Lock()
+        users.db, users.users = self.db, self.db.users
+        app = Flask(__name__)
+        app.testing = True
+        limiter = configure_account_auth(app, users)
+        app.register_blueprint(operations(self.db, PlaybackCatalog(self.db, lambda: None), limiter))
+        self.client = app.test_client()
+        self.admin = self.register("Owner")
+        self.other = self.register("owner")
+        self.db.dashboard_admins.insert_one({"_id": self.db.users.find_one({"username": "Owner"})["_id"],
+                                            "enabled": True})
+
+    def register(self, username):
+        response = self.client.post("/api/auth/register", json=dict(username=username, password="random-password-test"))
+        return {"Authorization": "Bearer "+response.json["token"]}
+
+    def test_gate(self):
+        path = "/api/admin/overview"
+        self.assertEqual(self.client.get(path).status_code, 401)
+        self.assertEqual(self.client.get(path+"?username=Owner", headers=self.other).status_code, 403)
+        self.assertEqual(self.client.get(path, headers=self.admin).status_code, 200)
+        self.db.dashboard_admins.update_one({}, {"$set": {"enabled": False}})
+        self.assertEqual(self.client.get(path, headers=self.admin).status_code, 403)
+
+    def test_metrics(self):
+        for kind in ("visit","start","failure","skip","render"):
+            res = self.client.post("/api/usage", headers=self.other,
+                  json=dict(kind=kind, language="Tamil", mood="happy", firstMs=2350, reason="video",
+                            title="secret-song", message="secret-text", username="Owner"))
+            self.assertEqual(res.status_code, 204)
+        daily = self.db.usage_daily.find_one()
+        self.db.usage_daily.insert_one({"at": datetime.utcnow()-timedelta(days=8), "visitor": daily["visitor"]})
+        for _ in range(2):
+            self.db.listening.insert_one(dict(track={"mix_id":"a"},rating="better",at=datetime.utcnow()))
+        catalog_sample(self.db)
+        catalog_sample(self.db, 4)
+        result = self.client.get("/api/admin/overview", headers=self.admin).json
+        for k in ["active","starts","skips","failed","returned","previous"]:
+            self.assertEqual(result[k],1)
+        self.assertEqual(result["ratings"], {"better":1})
+        self.assertEqual(result["removed"], 4)
+        self.assertEqual(result["languages"], [["Tamil",1]])
+        self.assertEqual(result["firstSeconds"], 2.4)
+        self.assertEqual(len(result["errors"]), 2)
+        for value in ["owner","Owner","secret-song","secret-text"]:
+            self.assertNotIn(value, str([result,daily,list(self.db.error_daily.find())]))
+
+    def test_reject_bad_events(self):
+        for kind in ("invented", None, {}, ["start"]):
+            self.assertEqual(self.client.post("/api/usage", headers=self.other, json={"kind":kind}).status_code,400)
+        self.assertEqual(self.client.post("/api/usage", json={"kind":"visit"}).status_code,401)
+        self.assertEqual(self.client.options("/api/usage").status_code,200)
+
+
+class ApplicationTests(unittest.TestCase):
+    def test_startup_auth_home_and_error_collection(self):
+        users = MongoManager.__new__(MongoManager)
+        users.vault = None
+        users.client = mongomock.MongoClient()
+        users.db, users.users = users.client.test, users.client.test.users
+        users.registration_lock = Lock()
+        with patch.dict(os.environ, {"JWT_SECRET": "temporary-test-key" * 3, "MONGO_URI": "",
+                                      "RATELIMIT_STORAGE_URI": "memory://", "DISABLE_YOUTUBE_PREFILL": "1"}), \
+                patch("database.MongoManager", return_value=users), \
+                patch("requests.get") as provider:
+            import ai_server
+            api = ai_server.app
+            api.testing = True
+            client = api.test_client()
+            self.assertEqual(client.get("/api/health").status_code, 200)
+            token = client.post("/api/auth/register", json=dict(username="viewer",password="abcdefgh12345678")).json["token"]
+            auth = {"Authorization":"Bearer "+token}
+            self.assertFalse(client.get("/api/profile", headers=auth).json["admin"])
+            users.db.dashboard_admins.insert_one(dict(_id=users.users.find_one()["_id"],enabled=True))
+            self.assertTrue(client.get("/api/profile", headers=auth).json["admin"])
+            response = client.options("/api/usage", headers={"Origin":"https://echomood-app.vercel.app",
+                "Access-Control-Request-Method":"POST","Access-Control-Request-Headers":"authorization"})
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("Access-Control-Allow-Origin", response.headers)
+            self.assertEqual(client.get("/api/admin/overview", headers=auth).status_code, 200)
+            self.assertEqual(client.get("/api/admin/overview").status_code, 401)
+            self.assertEqual(client.post("/api/vault/upload", headers=auth).status_code, 503)
+            self.assertEqual(users.db.error_daily.find_one()["count"], 1)
+            provider.return_value.json.return_value = {"results":[dict(trackName="New song",
+                artistName="Music", previewUrl="https://audio.itunes.apple.com/example", artworkUrl100="")]}
+            ai_server.catalog.discovery = users.db.discovery
+            users.db.discovery.insert_one(dict(key="yt:abcdefghijk",matched=True,languages=["Kannada"],
+                track_name="Test track",artist_name="Test artist",cover_url="",video_id="abcdefghijk",
+                file_url="https://www.youtube.com/watch?v=abcdefghijk"))
+            users.users.update_one({}, {"$set":{"preferences":{"languages":["Kannada"]}}})
+            with patch.object(ai_server.catalog,"remember_home"):
+                home = client.get("/api/library/home", headers=auth).json["library"]
+            self.assertEqual(home["Kannada Top Hits"][0]["track_name"], "Test track")
+            self.assertTrue(ai_server.recommender.get_recommendations("happy", ["Tamil"]))
+            self.assertTrue(all(c.args[0].startswith("https://itunes.apple.com/") for c in provider.call_args_list))

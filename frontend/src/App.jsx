@@ -48,7 +48,11 @@ const getMoodBackground = (mood) => {
     : "radial-gradient(120% 60% at 50% 0%, rgba(212,175,55,0.07) 0%, rgba(9,9,11,0) 70%)";
 };
 
+import Admin from "./components/Admin";
+import { report } from "./usage";
+
 export default function App() {
+  const [adminUser, setAdminUser] = useState(null);
   const [systemActive, setSystemActive] = useState(false);
   const [detectedMood, setDetectedMood] = useState(null);
   const [aiExplanation, setAiExplanation] = useState(null);
@@ -144,6 +148,8 @@ export default function App() {
     if (currentUser?.username) {
       axios.get(`http://localhost:5000/api/profile?username=${currentUser.username}`)
         .then(res => {
+          setAdminUser(res.data.admin ? currentUser.username : null);
+          report("visit");
           const prefs = res.data.preferences;
           if (prefs && prefs.languages && prefs.languages.length > 0) {
             setUserProfile({ ...prefs, is_public: res.data.is_public });
@@ -212,6 +218,7 @@ export default function App() {
     setCurrentUser(null);
     setSystemActive(false);
     setProfileChecked(false);
+    setAdminUser(null);
     setUserProfile(null);
     setQueue([]);
     setAiExplanation(null);
@@ -983,6 +990,7 @@ export default function App() {
             <div className="flex items-center justify-between md:justify-end mb-4 md:mb-6">
               <span className="md:hidden font-serif italic text-2xl text-white">Echomood</span>
               <div className="flex items-center gap-2">
+              {adminUser === currentUser.username && <button className="btn-secondary" onClick={() => navigate("admin")}>Admin</button>}
               <button
                 onClick={() => setShowParty(true)}
                 className="relative btn h-9 px-3 bg-white/10 text-white hover:bg-white/20 font-medium"
@@ -1004,6 +1012,7 @@ export default function App() {
               </div>
             </div>
 
+            {activeTab === "admin" && adminUser === currentUser.username && <Admin />}
             {/* Panels stay mounted so each keeps its state when you switch */}
             <div className={activeTab === "home" ? "block" : "hidden"}>
               <Home

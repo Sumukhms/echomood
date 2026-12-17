@@ -127,3 +127,13 @@ The first startup backfills a word index for catalog search. Type two characters
 Party rooms can be rejoined with the six-character code. The account that created the room retains host controls. Rooms expire after 24 hours without host sync, joins or room updates. History shows the last seven UTC dates and the previous seven for comparison. A play counts after five seconds.
 
 Run backend tests with the test dependencies installed. For the browser integration test, run `node test-player.mjs` from frontend with Chrome installed (set CHROME_BIN if needed). It uses test data and simulated YouTube events.
+
+## Operations and privacy
+
+The Admin button is available after profile setup to accounts with a server-managed grant. A grant in `dashboard_admins` has the same MongoDB `_id` as an existing user and `enabled: true`. Use trusted database administration to set enabled to false for immediate API revocation. No client-side role field authorizes the overview endpoint.
+
+The dashboard groups the last seven UTC dates and compares distinct accounts with the prior seven dates. First-play time starts at page navigation and ends on the first confirmed player start within an hour. Skips count manual Next actions before 30 seconds. Playing a song again via the same player instance may count only once. Mix ratings are counted per mix from listening history. Catalog change uses the first available snapshot in the window. Unavailable removals are confirmed refresh removals only. Quota figures measure app reservations for the Pacific day.
+
+Client reports can be turned off in Profile and respect Global Privacy Control. Usage counts use a keyed pseudonymous identifier and expire after 35 days in MongoDB. Error reporting stores categories and counts, including server route names and 5xx status codes. It does not collect stack traces, raw exception messages or media. No third-party error service is required. This setting does not disable account history or server monitoring.
+
+The CI workflow runs backend tests, the Chrome integration smoke test and builds on pushes and pull requests. The health workflow checks the public API every six hours and can also be dispatched manually. Scheduled checks depend on GitHub Actions availability and do not guarantee an always-on server. The signed-out app also requests health at startup. DeepFace and audio tagging load on first use.

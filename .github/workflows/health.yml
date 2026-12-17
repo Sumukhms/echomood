@@ -1,0 +1,15 @@
+name: EchoMood health
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check public backend health
+        run: |
+          set -o pipefail
+          curl --fail --silent --show-error --max-time 100 --retry 1 https://sumukh25-echomood-api.hf.space/api/health | jq -e '.status == "success"'

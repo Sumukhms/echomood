@@ -75,6 +75,14 @@ def regional_track(video):
     return track
 
 
+def catalog_sample(db, removed=0):
+    now = datetime.utcnow()
+    fields = {"$inc": {"removed": removed}, "$setOnInsert": {"at": now}}
+    if not removed:
+        fields["$set"] = {"size": db.discovery.count_documents({"matched": True})}
+    db.catalog_samples.update_one({"_id": now.date().isoformat()}, fields, upsert=True)
+
+
 def refresh_catalog(catalog, batches=50):
     """Recheck 2,500 oldest entries per hour. Network errors leave the batch intact."""
     if not catalog.api_key_fn():
@@ -100,7 +108,9 @@ def refresh_catalog(catalog, batches=50):
             else:
                 writes.append(DeleteOne(match))
                 missing.append(vid)
-        collection.bulk_write(writes, ordered=False)
+        result = collection.bulk_write(writes, ordered=False)
+        if result and result.deleted_count:
+            catalog_sample(catalog.db, result.deleted_count)
         if missing:
             catalog.db["video_cache"].delete_many({"video_id": {"$in": missing}})
             collection.update_many({"video_id": {"$in": missing}, "indexed_at": {"$exists": False}},
@@ -394,6 +404,10 @@ def start_expansion(catalog):
                     expand(catalog, limit=8)
             except Exception as exc:
                 LOG.warning("Regional catalog refresh stopped: %s", type(exc).__name__)
+            try:
+                catalog_sample(catalog.db)
+            except Exception as exc:
+                LOG.warning("Catalog count: %s", type(exc).__name__)
             threading.Event().wait(3600)
     threading.Thread(target=run, daemon=True, name="regional-catalog").start()
 

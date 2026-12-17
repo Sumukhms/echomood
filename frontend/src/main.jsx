@@ -1,10 +1,12 @@
+import { monitor, report } from "./usage";
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 import './studio.css'
 import App from './App.jsx'
 
-createRoot(document.getElementById('root')).render(
+monitor();
+createRoot(document.getElementById('root'), {onUncaughtError: () => report('render')}).render(
   <StrictMode>
     <App />
   </StrictMode>,

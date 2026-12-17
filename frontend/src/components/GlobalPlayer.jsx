@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useCallback } from "react";
 import axios from "axios";
+import { report } from "../usage";
 import LiveLyrics from "./LiveLyrics";
 import { apiBaseUrl } from "../api";
 import { toast, shareOrCopy } from "../toast";
@@ -139,9 +140,19 @@ export default function GlobalPlayer({
 
   const trackUrl = currentTrack?.file_url || currentTrack?.preview_url || "";
   const isExternal = isYouTube(resolvedUrl);
+  const started = useRef(false);
+  const skipped = useRef(false);
+  const markStarted = useCallback(() => {
+    if (started.current || !currentTrack) return;
+    started.current = true;
+    report("start", { mood: currentTrack.mood || currentTrack.mood_tags?.[0],
+      language: currentTrack.languages?.[0], video: currentTrack.video_id });
+  }, [currentTrack]);
   const recorded = useRef(false);
   useEffect(() => {
     recorded.current = false;
+    started.current = false;
+    skipped.current = false;
   }, [trackUrl, currentTrackIndex]);
 
   useEffect(() => {
@@ -169,6 +180,7 @@ export default function GlobalPlayer({
   const recover = useCallback((reason) => {
     if (advanceTriggeredRef.current) return;
     advanceTriggeredRef.current = true;
+    report("failure", {reason});
     setPlaybackSource("unavailable");
     setIsPlaying(false);
     const state = latestRef.current;
@@ -389,6 +401,7 @@ export default function GlobalPlayer({
             onStateChange: (event) => {
               if (disposed || advanceTriggeredRef.current) return;
               if (event.data === window.YT.PlayerState.PLAYING) {
+                markStarted();
                 autoSkipsRef.current = 0;
                 setUnavailableNote("");
                 setIsPlaying(true);
@@ -763,6 +776,10 @@ export default function GlobalPlayer({
   // (Automatic advances at the end of a song are not skips.)
   const skipForward = useCallback(() => {
     const t = currentTrack;
+    if (started.current && !skipped.current && !isGuest && currentTime < 30) {
+      skipped.current = true;
+      report("skip");
+    }
     if (t?.track_name && playbackSource === "video" && currentTime < 30 && !isGuest) {
       axios.post("http://localhost:5000/api/feedback", {
         track_name: t.track_name,
@@ -1022,7 +1039,7 @@ export default function GlobalPlayer({
             playNext();
           }
         }}
-        onPlaying={() => { autoSkipsRef.current = 0; setUnavailableNote(""); }}
+        onPlaying={() => { markStarted(); autoSkipsRef.current = 0; setUnavailableNote(""); }}
         onError={() => { if (!isExternal && resolvedUrl) { setAudioError(true); recover("file"); } }}
       />
 
