@@ -80,21 +80,45 @@ export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDete
   }, [fetchVibeHistory]);
 
   useEffect(() => {
+    const controller = new AbortController();
+    const load = async (preview, retry = true) => {
+      try {
+        return await axios.get("http://localhost:5000/api/library/home", {
+          params: preview ? { preview: 1 } : {}, signal: controller.signal,
+        });
+      } catch (err) {
+        if (retry && !controller.signal.aborted && err.response?.status === 409 && err.response.data?.retry) {
+          return load(preview, false);
+        }
+        throw err;
+      }
+    };
     const fetchLibrary = async () => {
+      let displayed = false;
       try {
         setIsLoading(true);
         setError("");
-        const params = { _t: Date.now() };
-        if (username) params.username = username;
-        const response = await axios.get("http://localhost:5000/api/library/home", { params });
-        setLibraryData(response.data?.library ?? {});
+        const { data } = await load(true);
+        if (controller.signal.aborted) return;
+        setLibraryData(data.library ?? {});
+        if (data.partial) {
+          displayed = true;
+          setIsLoading(false);
+          const full = await load(false);
+          if (!controller.signal.aborted && Object.keys(full.data.library || {}).length) {
+            setLibraryData(full.data.library);
+          }
+        }
       } catch {
-        setError("Couldn't load your home feed. Is the server running?");
+        if (!controller.signal.aborted && !displayed) {
+          setError("Couldn't load your home feed. Is the server running?");
+        }
       } finally {
-        setIsLoading(false);
+        if (!controller.signal.aborted) setIsLoading(false);
       }
     };
     fetchLibrary();
+    return () => controller.abort();
   }, [username, userProfile]);
 
   const vibeStats = useMemo(() => {

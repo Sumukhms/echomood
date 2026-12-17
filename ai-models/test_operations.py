@@ -1,5 +1,6 @@
 import os
-from threading import Lock
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event, Lock
 import unittest
 from datetime import datetime, timedelta
 from unittest.mock import patch
@@ -112,8 +113,63 @@ class ApplicationTests(unittest.TestCase):
                 track_name="Test track",artist_name="Test artist",cover_url="",video_id="abcdefghijk",
                 file_url="https://www.youtube.com/watch?v=abcdefghijk"))
             users.users.update_one({}, {"$set":{"preferences":{"languages":["Kannada"]}}})
-            with patch.object(ai_server.catalog,"remember_home"):
+            preview = client.get("/api/library/home?preview=1", headers=auth).json
+            self.assertTrue(preview["partial"])
+            self.assertEqual(preview["library"]["Kannada picks"][0]["video_id"], "abcdefghijk")
+            provider.assert_not_called()
+            with patch.object(ai_server.INDEX_SLOTS, "acquire", return_value=False):
                 home = client.get("/api/library/home", headers=auth).json["library"]
             self.assertEqual(home["Kannada Top Hits"][0]["track_name"], "Test track")
+            provider.reset_mock()
+            with patch.object(ai_server.catalog, "_cached", return_value={}) as matches:
+                cached = client.get("/api/library/home?preview=1", headers=auth).json
+                self.assertEqual(cached["library"], home)
+                matches.assert_called_once()
+                provider.assert_not_called()
+            path = "/api/library/home"
+            def save(language):
+                result = client.post("/api/profile", headers=auth,
+                                     json={"preferences": {"languages": [language]}})
+                self.assertEqual(result.status_code, 200)
+
+            # An older request finishes after a new feed has already been cached.
+            save("Kannada")
+            entered, resume = Event(), Event()
+            original = ai_server.catalog.prepare_library
+            def delayed(library):
+                if "Kannada Top Hits" in library:
+                    entered.set()
+                    if not resume.wait(10):
+                        raise TimeoutError()
+                return original(library)
+
+            with patch.object(ai_server.INDEX_SLOTS, "acquire", return_value=False), \
+                    patch.object(ai_server.catalog, "prepare_library", side_effect=delayed), \
+                    ThreadPoolExecutor(max_workers=1) as pool:
+                pending = pool.submit(api.test_client().get, path, headers=auth)
+                try:
+                    self.assertTrue(entered.wait(8))
+                    save("Tamil")
+                    fresh = client.get(path, headers=auth)
+                    self.assertIn("Tamil Top Hits", fresh.json["library"])
+                finally:
+                    resume.set()
+                self.assertEqual(pending.result().status_code, 409)
+                hit = client.get(path, headers=auth)
+                self.assertEqual(hit.headers["X-Echo-Feed"], "cached")
+                self.assertEqual(hit.json, fresh.json)
+
+            # Simulate a preference change made in a different worker.
+            users.users.update_one({"username":"viewer"}, {"$set":{"preferences.languages":["Kannada"]}})
+            self.assertTrue(client.get(path+"?preview=1", headers=auth).json["partial"])
+            with patch.object(ai_server.INDEX_SLOTS, "acquire", return_value=False):
+                client.get(path, headers=auth)
+            ai_server.HOME_CACHE["viewer"]["expires"] = 0
+            self.assertTrue(client.get(path+"?preview=1", headers=auth).json["partial"])
+            for index in range(150):
+                ai_server.home_slot("test"+str(index))
+            self.assertEqual(len(ai_server.HOME_CACHE), 128)
+            self.assertNotIn("viewer", ai_server.HOME_CACHE)
+            ai_server.HOME_CACHE.clear()
             self.assertTrue(ai_server.recommender.get_recommendations("happy", ["Tamil"]))
             self.assertTrue(all(c.args[0].startswith("https://itunes.apple.com/") for c in provider.call_args_list))

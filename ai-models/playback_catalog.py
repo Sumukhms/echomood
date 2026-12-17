@@ -53,6 +53,7 @@ class PlaybackCatalog:
         self.discovery = db["discovery"] if isinstance(db, Database) else None
         if self.discovery is not None:
             self.discovery.create_index("key", unique=True)
+            self.db["video_cache"].create_index("key")
             self.discovery.create_index([("matched", 1), ("key", 1)])
             self.discovery.create_index([("languages", 1), ("matched", 1), ("key", 1)])
             self.db["youtube_usage"].create_index("day", unique=True)
@@ -232,13 +233,20 @@ class PlaybackCatalog:
         self._store(key, video_id, title)
         return {"video_id": video_id, "cached": False} if video_id else {"reason": "not_found"}
 
-    def prepare(self, tracks):
+    def prepare_library(self, library):
+        keys = {song_key(t.get("track_name"), t.get("artist_name"))
+                for tracks in library.values() for t in tracks
+                if not (t.get("file_url") or "").startswith("https://www.youtube.com/watch?v=")}
+        matches = self._cached(keys)
+        return {name: self.prepare(tracks, matches) for name, tracks in library.items()}
+
+    def prepare(self, tracks, matches=None):
         """Order a song list for playback: ready songs first, unknown next, known misses dropped.
         Unknown songs are queued for background lookup."""
         if not isinstance(tracks, list) or not tracks:
             return tracks
         keyed = [(t, song_key(t.get("track_name"), t.get("artist_name"))) for t in tracks if isinstance(t, dict)]
-        cached = self._cached({k for _, k in keyed})
+        cached = matches if matches is not None else self._cached({k for _, k in keyed})
         ready, unknown = [], []
         for t, k in keyed:
             if "/api/vault/" in (t.get("file_url") or "") or (t.get("file_url") or "").startswith("https://www.youtube.com/watch?v="):

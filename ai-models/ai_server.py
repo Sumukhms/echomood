@@ -17,6 +17,7 @@ from bson import ObjectId
 import uuid
 import json
 from functools import lru_cache
+from threading import BoundedSemaphore, Lock
 import time
 import requests
 import concurrent.futures
@@ -151,7 +152,6 @@ def get_profile():
 
 @app.route("/api/profile", methods=["POST"])
 def update_profile():
-    global HOME_CACHE
     payload = request.get_json(silent=True) or {}
     username = g.username
     preferences = payload.get("preferences", {"languages": []})
@@ -159,7 +159,8 @@ def update_profile():
     db_manager.update_user_profile(username, preferences, is_public)
     
     # Invalidate cached library for this user
-    HOME_CACHE.pop(username, None)
+    with HOME_LOCK:
+        HOME_CACHE.pop(username, None)
         
     return jsonify({"success": True})
 
@@ -442,7 +443,42 @@ def get_vault_tracks():
 
 # ── global library ────────────────────────────────────────────────────────────
 
-HOME_CACHE = {}  # key: username/cache_key, value: {"library": library_data, "timestamp": timestamp}
+HOME_CACHE = {}
+HOME_LOCK = Lock()
+INDEX_WORKER = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+INDEX_SLOTS = BoundedSemaphore(3)
+
+
+def index_home(library):
+    try:
+        catalog.remember_home(library)
+    except PyMongoError:
+        app.logger.warning("Could not index home songs for discovery")
+    finally:
+        INDEX_SLOTS.release()
+
+
+def home_slot(username):
+    # Each slot doubles as a generation token. Profile saves and eviction detach
+    # the old slot so pending requests cannot write into the next generation.
+    with HOME_LOCK:
+        if username not in HOME_CACHE:
+            if len(HOME_CACHE) >= 128:
+                HOME_CACHE.pop(next(iter(HOME_CACHE)))
+            HOME_CACHE[username] = {}
+        return HOME_CACHE[username]
+
+
+def feed_response(username, slot, library, status, ttl=0):
+    prepared = catalog.prepare_library(library)
+    with HOME_LOCK:
+        if HOME_CACHE.get(username) is not slot:
+            return jsonify(message="Feed changed. Please reload.", retry=True), 409
+        if ttl and any(prepared.values()):
+            slot.update(library=library, expires=time.monotonic() + ttl)
+    response = jsonify(success=True, partial=status == "preview", library=prepared)
+    response.headers["X-Echo-Feed"] = status
+    return response
 
 def get_language_hits_query(lang):
     lang_lower = lang.lower()
@@ -519,12 +555,12 @@ def get_category_query(lang, vibe):
     else:
         return f"{lang} {vibe}", f"{lang} {vibe}"
 
-def fetch_itunes_category(query, limit=20, country="US"):
+def fetch_itunes_category(query, limit=20, country="US", *, home=False):
     tracks = []
-    for attempt in range(3):
+    for attempt in range(1 if home else 3):
         try:
             url = f"https://itunes.apple.com/search?term={requests.utils.quote(query)}&limit={limit}&media=music&country={country}"
-            response = requests.get(url, timeout=5)
+            response = requests.get(url, timeout=2 if home else 5)
             response.raise_for_status()
             data = response.json()
             for track in data.get("results", []):
@@ -547,29 +583,36 @@ def fetch_itunes_category(query, limit=20, country="US"):
             break # Success, exit retry loop
         except Exception as e:
             print(f"Attempt {attempt+1} - Error fetching {query} from iTunes: {e}")
-            time.sleep(1)
+            if not home:
+                time.sleep(1)
     return tracks
 
 @app.route("/api/library/home", methods=["GET"])
 def get_library_home():
-    global HOME_CACHE
     username = g.username
-    cache_key = username
-    
-    now = time.time()
-    # Check cache expiration (1 min)
-    cached = HOME_CACHE.get(cache_key)
-    if cached and now - cached["timestamp"] < 60:
-        return jsonify({"success": True, "library": {name: catalog.prepare(tracks) for name, tracks in cached["library"].items()}})
-        
-    # Cache miss or expired: fetch user profile
-    languages = []
-    vibes = []
-    if username:
-        profile = db_manager.get_user_profile(username)
-        languages = profile.get("preferences", {}).get("languages") or []
-        vibes = profile.get("preferences", {}).get("vibes") or []
-        
+    slot = home_slot(username)
+    preferences = db_manager.get_user_profile(username).get("preferences") or {}
+    languages = list(preferences.get("languages") or [])
+    vibes = list(preferences.get("vibes") or [])
+    signature = (tuple(languages), tuple(vibes))
+    with HOME_LOCK:
+        if HOME_CACHE.get(username) is not slot:
+            return jsonify(message="Feed changed. Please reload.", retry=True), 409
+        # Profile updates can arrive through a different worker.
+        if slot.get("preferences", signature) != signature:
+            slot = HOME_CACHE[username] = {}
+        slot["preferences"] = signature
+        cached = slot.get("library") if time.monotonic() < slot.get("expires", 0) else None
+    if cached:
+        return feed_response(username, slot, cached, "cached")
+
+    if request.args.get("preview") == "1" and catalog.discovery is not None:
+        language = next((lang for lang in languages if lang in LANGUAGES), "")
+        tracks, _, _ = catalog.browse("", "", size=16, language=language, suggest=True)
+        if tracks:
+            name = f"{language} picks" if language else "Catalog picks"
+            return feed_response(username, slot, {name: tracks}, "preview")
+
     if not languages:
         languages = ["English", "Hindi"]
     else:
@@ -683,6 +726,26 @@ def get_library_home():
     # Fetch track data from APIs in parallel
     library = {}
     
+    # Reuse one indexed window per language across its mood shelves.
+    from regional_catalog import tags_for
+    pools = {}
+    fields = {key: 1 for key in ("track_name", "artist_name", "file_url", "cover_url",
+                                  "video_id", "languages", "mood_tags")}
+    fields["_id"] = 0
+
+    def load_pool(language):
+        match = {"languages": language, "matched": True}
+        pivot = "yt:" + random.choice("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+        try:
+            rows = list(catalog.discovery.find({**match, "key": {"$gte": pivot}}, fields)
+                        .sort("key", 1).limit(180).batch_size(180))
+            if len(rows) < 60:
+                rows.extend(catalog.discovery.find({**match, "key": {"$lt": pivot}}, fields)
+                            .sort("key", 1).limit(180-len(rows)).batch_size(180))
+            return rows
+        except PyMongoError:
+            return []
+
     def fetch_category(title, query):
         indian_langs = ['hindi', 'kannada', 'tamil', 'telugu', 'malayalam', 'punjabi', 'bengali', 'marathi', 'gujarati', 'urdu', 'bollywood', 'desi']
         country_code = "IN" if any(lang in title.lower() or lang in query.lower() for lang in indian_langs) else "US"
@@ -691,7 +754,7 @@ def get_library_home():
             artist_tracks = []
             
             def fetch_single_artist(artist_key):
-                tracks = fetch_itunes_category(artist_key, limit=30, country=country_code)
+                tracks = fetch_itunes_category(artist_key, limit=8, country=country_code, home=True)
                 return [track for track in tracks if artist_key.casefold() in track["artist_name"].casefold()]
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=5) as executor:
@@ -704,18 +767,12 @@ def get_library_home():
 
         language = next((lang for lang in LANGUAGES if lang.lower() in query.lower().split()), "")
         merged_tracks = []
-        if language and catalog.discovery is not None:
-            from regional_catalog import tags_for
-            match = {"languages": language, "matched": True}
-            moods = tags_for(query)
-            if moods:
-                match["mood_tags"] = {"$in": moods}
-            merged_tracks = list(catalog.discovery.aggregate([
-                {"$match": match}, {"$sample": {"size": 30}},
-                {"$project": {"_id": 0, "track_name": 1, "artist_name": 1, "file_url": 1,
-                              "cover_url": 1, "video_id": 1, "languages": 1, "mood_tags": 1}}]))
+        if language in pools:
+            moods = set(tags_for(query))
+            merged_tracks = [t for t in pools[language].result()
+                             if not moods or moods.intersection(t.get("mood_tags", []))]
         if not merged_tracks:
-            merged_tracks = fetch_itunes_category(query, limit=30, country=country_code)
+            merged_tracks = fetch_itunes_category(query, limit=16, country=country_code, home=True)
 
         random.shuffle(merged_tracks)
         
@@ -734,11 +791,13 @@ def get_library_home():
                     image_counts[t_img] = img_count + 1
                 deduped.append(t)
                 
-        return title, deduped
+        return title, deduped[:16]
 
     # Run fetches concurrently to speed up the dashboard loading
     temp_results = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
+        if catalog.discovery is not None:
+            pools = {lang: executor.submit(load_pool, lang) for lang in LANGUAGES if lang in languages}
         future_to_title = {executor.submit(fetch_category, title, query): title for title, query in unique_categories.items()}
         for future in concurrent.futures.as_completed(future_to_title):
             title = future_to_title[future]
@@ -754,17 +813,11 @@ def get_library_home():
         if title in temp_results and temp_results[title]:
             library[title] = temp_results[title]
         
-    try:
-        catalog.remember_home(library)
-    except PyMongoError:
-        app.logger.warning("Could not index home songs for discovery")
-    # Cache result
-    HOME_CACHE[cache_key] = {
-        "library": library,
-        "timestamp": now
-    }
-    
-    return jsonify({"success": True, "library": {name: catalog.prepare(tracks) for name, tracks in library.items()}})
+    if library and INDEX_SLOTS.acquire(blocking=False):
+        INDEX_WORKER.submit(index_home, library)
+    # A partial provider outage should not hide shelves for half an hour.
+    ttl = 1800 if len(library) == len(unique_categories) else 60
+    return feed_response(username, slot, library, "full", ttl)
 
 
 @app.get("/api/library/discover")
