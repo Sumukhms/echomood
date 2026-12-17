@@ -151,7 +151,7 @@ def get_profile():
     username = g.username
     preferences = g.account.get("preferences") or {"languages": [], "vibes": []}
     result = dict(success=True, preferences=preferences, is_public=g.account.get("is_public", False),
-                  admin=measure("admin", is_admin, db_manager.db, username, g.account))
+                  admin=measure("admin", is_admin, db_manager.db, username, g.account, cached=True))
     if request.args.get("home") == "1" and preferences.get("languages"):
         try:
             feed = get_library_home(bootstrap=True)

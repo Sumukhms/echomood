@@ -39,7 +39,9 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
-        // Exclude large files or non-cacheable routes if needed
+        // Keep the first-visit download small: large images load on demand instead of
+        // competing with the app's first requests (they were ~5 MB of the precache).
+        globIgnores: ['covers/**', 'logo.png', 'pwa-512x512.png'],
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

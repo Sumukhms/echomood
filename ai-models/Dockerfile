@@ -28,4 +28,4 @@ COPY . .
 EXPOSE 7860
 
 # Start Flask with Gunicorn production WSGI server
-CMD ["gunicorn", "--threads", "8", "--bind", "0.0.0.0:7860", "ai_server:app", "--timeout", "120"]
+CMD ["gunicorn", "--threads", "16", "--bind", "0.0.0.0:7860", "ai_server:app", "--timeout", "120"]

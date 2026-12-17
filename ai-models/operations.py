@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import os
 import re
+import time
 from collections import Counter
 from datetime import datetime, timedelta
 
@@ -17,9 +18,21 @@ EVENTS = ("visit", "start", "skip", "failure", "browser", "promise", "render")
 REASONS = ("file", "video", "timeout", "quota", "not_found", "error", "not_configured")
 
 
-def is_admin(db, username, account=None):
+_ADMIN_FLAGS = {}  # username -> (expires, bool); display only, never used to grant access
+_ADMIN_FLAG_SECONDS = 300
+
+
+def is_admin(db, username, account=None, cached=False):
+    if cached:
+        hit = _ADMIN_FLAGS.get(username)
+        if hit and hit[0] > time.monotonic():
+            return hit[1]
     user = account if account is not None else db.users.find_one({"username": username})
-    return bool(user and db.dashboard_admins.find_one({"_id": user["_id"], "enabled": True}))
+    result = bool(user and db.dashboard_admins.find_one({"_id": user["_id"], "enabled": True}))
+    if len(_ADMIN_FLAGS) >= 1024:
+        _ADMIN_FLAGS.pop(next(iter(_ADMIN_FLAGS)), None)
+    _ADMIN_FLAGS[username] = (time.monotonic() + _ADMIN_FLAG_SECONDS, result)
+    return result
 
 
 def operations(db, catalog, limiter):

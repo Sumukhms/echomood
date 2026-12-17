@@ -45,7 +45,10 @@ def configure_account_auth(app, users):
 
     limiter = Limiter(
         get_remote_address,
-        storage_uri=os.getenv("RATELIMIT_STORAGE_URI") or os.getenv("MONGO_URI") or "memory://",
+        # In memory: the server is one process (gunicorn -w 1), and storing counters in a
+        # remote MongoDB added several ~0.2 s round trips to every rate-limited request.
+        # Set RATELIMIT_STORAGE_URI only if you run several processes.
+        storage_uri=os.getenv("RATELIMIT_STORAGE_URI") or "memory://",
         key_prefix="echomood-auth",
     )
     routes = Blueprint("account", __name__, url_prefix="/api/auth")

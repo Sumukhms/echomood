@@ -235,8 +235,9 @@ export default function GlobalPlayer({
     }
   };
 
+  // Playlists load with the first song (above); here we only keep them fresh.
+  // No fetch at startup, so it can't compete with the first-songs request.
   useEffect(() => {
-    fetchPlaylists();
     window.addEventListener('libraryUpdate', fetchPlaylists);
     return () => window.removeEventListener('libraryUpdate', fetchPlaylists);
   }, [username]);
@@ -1077,7 +1078,7 @@ export default function GlobalPlayer({
             )}
             {currentTrack && !isExternal && (
               <img 
-                src={currentTrack.cover_url || '/logo.png'} 
+                src={currentTrack.cover_url || '/logo-small.png'} 
                 className={`w-64 h-64 sm:w-80 sm:h-80 object-cover rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.5)] mb-6 transition-all duration-300 ${showLyrics ? 'hidden md:block' : 'block'}`}
                 alt="cover"
               />
@@ -1296,7 +1297,7 @@ export default function GlobalPlayer({
                 onClick={() => setIsFullScreen(true)}
               >
                 <img 
-                  src={currentTrack?.cover_url || '/logo.png'} 
+                  src={currentTrack?.cover_url || '/logo-small.png'} 
                   alt="cover" 
                   className="w-10 h-10 rounded object-cover shadow-sm bg-zinc-900 shrink-0"
                 />
@@ -1341,7 +1342,7 @@ export default function GlobalPlayer({
               {/* Left Column: Cover art, Title, Artist, Like */}
               <div className="flex items-center gap-3 w-64 min-w-0">
                 <img 
-                  src={currentTrack?.cover_url || '/logo.png'} 
+                  src={currentTrack?.cover_url || '/logo-small.png'} 
                   alt="cover" 
                   className="w-14 h-14 rounded-xl shadow-lg object-cover cursor-pointer hover:opacity-80 transition-opacity shrink-0"
                   onClick={() => setIsFullScreen(true)}

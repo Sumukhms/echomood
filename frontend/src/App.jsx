@@ -773,7 +773,7 @@ export default function App() {
                         Syncing with Host
                       </p>
                       <div className="flex items-center relative z-10">
-                        <img src={partyNowPlaying.cover_url || '/logo.png'} alt="Now playing" className="w-16 h-16 rounded-xl object-cover shadow-[0_4px_15px_rgba(0,0,0,0.5)] mr-4" />
+                        <img src={partyNowPlaying.cover_url || '/logo-small.png'} alt="Now playing" className="w-16 h-16 rounded-xl object-cover shadow-[0_4px_15px_rgba(0,0,0,0.5)] mr-4" />
                         <div className="flex-1 min-w-0">
                           <p className="text-lg font-bold text-white truncate drop-shadow-md">{partyNowPlaying.track_name}</p>
                           <p className="text-sm text-zinc-400 truncate">{partyNowPlaying.artist_name}</p>
@@ -813,7 +813,7 @@ export default function App() {
                             className="w-full flex items-center p-2 rounded-xl hover:bg-white/10 transition-colors text-left group"
                             onClick={() => requestSong(track)}
                           >
-                            <img src={track.cover_url || '/logo.png'} alt="" className="w-12 h-12 rounded-lg object-cover mr-3 shadow-md" />
+                            <img src={track.cover_url || '/logo-small.png'} alt="" className="w-12 h-12 rounded-lg object-cover mr-3 shadow-md" />
                             <div className="flex-1 min-w-0">
                               <p className="text-sm text-white truncate font-medium group-hover:text-gold-400 transition-colors">{track.track_name}</p>
                               <p className="text-xs text-zinc-400 truncate">{track.artist_name}</p>
@@ -838,7 +838,7 @@ export default function App() {
                             className="flex items-center p-2.5 bg-white/5 border border-transparent rounded-xl hover:bg-white/10 hover:border-white/10 transition-all group"
                           >
                             <img
-                              src={track.cover_url || '/logo.png'}
+                              src={track.cover_url || '/logo-small.png'}
                               alt="cover"
                               className="w-10 h-10 rounded-lg object-cover mr-3 shadow-sm"
                             />

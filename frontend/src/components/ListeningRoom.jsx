@@ -89,7 +89,7 @@ export default function ListeningRoom({ username, onPlayTrack, currentTrack, isL
             <h2 className="section-title">Recently played</h2>
             <div className="recent-grid">{Array.from(new Map(recent.map(t => [t.file_url, t])).values()).slice(0, 6).map(track =>
               <button key={track.file_url} onClick={() => onPlayTrack(track, [track])}>
-                <img src={track.cover_url || "/logo.png"} alt="" /><span><strong>{track.track_name}</strong><small>{track.artist_name}</small></span>
+                <img src={track.cover_url || "/logo-small.png"} alt="" /><span><strong>{track.track_name}</strong><small>{track.artist_name}</small></span>
               </button>)}</div>
           </>}
           {!!mix?.tracks?.length && <div className="mix-line">

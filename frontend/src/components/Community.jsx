@@ -164,7 +164,7 @@ export default function Community({ username, onPlayTrack }) {
               <div className="w-8 text-center text-zinc-400 hidden group-hover:block text-sm">
                 ▶
               </div>
-              <img src={track.cover_url || '/logo.png'} alt="cover" className="w-10 h-10 rounded object-cover ml-2 mr-4" />
+              <img src={track.cover_url || '/logo-small.png'} alt="cover" className="w-10 h-10 rounded object-cover ml-2 mr-4" />
               <div className="flex-grow min-w-0">
                 <p className="text-white text-sm font-medium truncate">{track.track_name}</p>
                 <p className="text-zinc-400 text-xs truncate">{track.artist_name}</p>
@@ -225,7 +225,7 @@ export default function Community({ username, onPlayTrack }) {
                         className="flex items-center gap-3 p-2 hover:bg-white/5 rounded-xl cursor-pointer transition-colors group"
                         onClick={() => onPlayTrack(track, userProfile.liked_songs)}
                       >
-                        <img src={track.cover_url || '/logo.png'} alt="cover" className="w-10 h-10 rounded object-cover" />
+                        <img src={track.cover_url || '/logo-small.png'} alt="cover" className="w-10 h-10 rounded object-cover" />
                         <div className="flex-1 min-w-0">
                           <p className="text-sm text-white truncate group-hover:text-gold-400 transition-colors">{track.track_name}</p>
                           <p className="text-xs text-zinc-400 truncate">{track.artist_name}</p>

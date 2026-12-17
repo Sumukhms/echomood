@@ -399,7 +399,7 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
           <div className="recent-grid">
             {quickSongs.slice(0, 6).map(track => (
               <button key={track.file_url} onClick={() => onPlayTrack(track, quickSongs)}>
-                <img src={track.cover_url || "/logo.png"} width="48" height="48" alt="" />
+                <img src={track.cover_url || "/logo-small.png"} width="48" height="48" alt="" />
                 <span><strong>{track.track_name}</strong><small>{track.artist_name}</small></span>
               </button>
             ))}

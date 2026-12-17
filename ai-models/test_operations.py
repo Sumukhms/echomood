@@ -98,6 +98,11 @@ class ApplicationTests(unittest.TestCase):
             auth = {"Authorization":"Bearer "+token}
             self.assertFalse(client.get("/api/profile", headers=auth).json["admin"])
             users.db.dashboard_admins.insert_one(dict(_id=users.users.find_one()["_id"],enabled=True))
+            # Granting access works at once for the dashboard itself (uncached check)...
+            self.assertEqual(client.get("/api/admin/overview", headers=auth).status_code, 200)
+            # ...while the Profile "Admin" button uses a short display cache; simulate it expiring.
+            import operations
+            operations._ADMIN_FLAGS.clear()
             self.assertTrue(client.get("/api/profile", headers=auth).json["admin"])
             response = client.options("/api/usage", headers={"Origin":"https://echomood-app.vercel.app",
                 "Access-Control-Request-Method":"POST","Access-Control-Request-Headers":"authorization"})
@@ -114,6 +119,7 @@ class ApplicationTests(unittest.TestCase):
                 track_name="Test track",artist_name="Test artist",cover_url="",video_id="abcdefghijk",
                 file_url="https://www.youtube.com/watch?v=abcdefghijk"))
             users.users.update_one({}, {"$set":{"preferences":{"languages":["Kannada"]}}})
+            ai_server.db_manager.invalidate_session("viewer")  # the app's own profile save does this
             preview = client.get("/api/library/home?preview=1", headers=auth).json
             self.assertTrue(preview["partial"])
             self.assertEqual(preview["library"]["Kannada picks"][0]["video_id"], "abcdefghijk")
@@ -168,6 +174,7 @@ class ApplicationTests(unittest.TestCase):
 
             # Simulate a preference change made in a different worker.
             users.users.update_one({"username":"viewer"}, {"$set":{"preferences.languages":["Kannada"]}})
+            ai_server.db_manager.invalidate_session("viewer")  # the app's own profile save does this
             self.assertTrue(client.get(path+"?preview=1", headers=auth).json["partial"])
             with patch.object(ai_server.INDEX_SLOTS, "acquire", return_value=False):
                 client.get(path, headers=auth)

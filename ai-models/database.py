@@ -1,5 +1,7 @@
 from gridfs import GridFS
+import copy
 import os
+import time
 import secrets
 from threading import Lock
 from urllib.parse import urlsplit
@@ -13,7 +15,25 @@ from bson import ObjectId
 load_dotenv()
 
 
+# The login check reads the account on every request; the database can be a
+# continent away (~0.2 s per round trip), so keep it briefly in memory.
+# Every write to a user record below clears that user's entry.
+SESSION_CACHE_SECONDS = 60
+SESSION_CACHE_SIZE = 1024
+
+
 class MongoManager:
+    def _session_store(self):
+        # Created lazily: some tests build MongoManager without __init__
+        if not hasattr(self, "_session_cache"):
+            self._session_cache = {}
+            self._session_cache_lock = Lock()
+        return self._session_cache, self._session_cache_lock
+
+    def invalidate_session(self, username):
+        cache, lock = self._session_store()
+        with lock:
+            cache.pop(username, None)
     def __init__(self):
         self.mongo_uri = os.getenv("MONGO_URI", "mongodb://localhost:27017/")
         try:
@@ -64,6 +84,7 @@ class MongoManager:
                 })
             except DuplicateKeyError:
                 return False
+        self.invalidate_session(username)
         return True
 
     def reset_password(self, username, new_password, recovery_hash):
@@ -75,13 +96,26 @@ class MongoManager:
             "recovery_hash": None,
             "auth_version": secrets.token_hex(16),
         }})
+        self.invalidate_session(username)  # old sessions must stop working at once
         return result.modified_count == 1
 
     def session_account(self, username):
+        cache, lock = self._session_store()
+        now = time.monotonic()
+        with lock:
+            hit = cache.get(username)
+            if hit and hit[0] > now:
+                return copy.deepcopy(hit[1])
         query = {"username": username}
         if isinstance(self.client, MongoClient):
-            return self.users.find_one(query, {"auth_version": 1, "preferences": 1, "is_public": 1})
-        return self.users.find_one(query)
+            doc = self.users.find_one(query, {"auth_version": 1, "preferences": 1, "is_public": 1})
+        else:
+            doc = self.users.find_one(query)
+        with lock:
+            if len(cache) >= SESSION_CACHE_SIZE:
+                cache.pop(next(iter(cache)), None)
+            cache[username] = (now + SESSION_CACHE_SECONDS, copy.deepcopy(doc))
+        return doc
 
     def get_auth_version(self, username):
         user = self.users.find_one({"username": username})
@@ -93,6 +127,7 @@ class MongoManager:
             return False
         query = {"username": username, "password_hash": user["password_hash"]}
         result = self.users.update_one(query, {"$set": {"recovery_hash": recovery_hash}})
+        self.invalidate_session(username)
         return result.matched_count == 1
 
     def verify_user(self, username, password):
@@ -360,6 +395,7 @@ class MongoManager:
             {"username": username},
             {"$set": update_doc}
         )
+        self.invalidate_session(username)
         return True
         
     def get_public_users(self):
