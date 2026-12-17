@@ -52,6 +52,8 @@ import Admin from "./components/Admin";
 import { report } from "./usage";
 
 export default function App() {
+  const [initialFeed, setInitialFeed] = useState(null);
+  const [visited, setVisited] = useState({});
   const [adminUser, setAdminUser] = useState(null);
   const [systemActive, setSystemActive] = useState(false);
   const [detectedMood, setDetectedMood] = useState(null);
@@ -146,8 +148,11 @@ export default function App() {
 
   useEffect(() => {
     if (currentUser?.username) {
-      axios.get(`http://localhost:5000/api/profile?username=${currentUser.username}`)
+      const controller = new AbortController();
+      axios.get("http://localhost:5000/api/profile?home=1&compact=1", { signal: controller.signal })
         .then(res => {
+          if (controller.signal.aborted) return;
+          setInitialFeed(res.data.feed || null);
           setAdminUser(res.data.admin ? currentUser.username : null);
           report("visit");
           const prefs = res.data.preferences;
@@ -157,8 +162,9 @@ export default function App() {
             setActiveTab("home");
           }
         })
-        .catch(err => console.error("Error fetching profile:", err))
-        .finally(() => setProfileChecked(true));
+        .catch(err => { if (!controller.signal.aborted) console.error("Error fetching profile:", err); })
+        .finally(() => { if (!controller.signal.aborted) setProfileChecked(true); });
+      return () => controller.abort();
     }
   }, [currentUser]);
 
@@ -219,6 +225,8 @@ export default function App() {
     setSystemActive(false);
     setProfileChecked(false);
     setAdminUser(null);
+    setInitialFeed(null);
+    setVisited({});
     setUserProfile(null);
     setQueue([]);
     setAiExplanation(null);
@@ -421,6 +429,7 @@ export default function App() {
   const currentTrack = queue[currentTrackIndex] || null;
 
   const navigate = (tab) => {
+    setVisited(old => old[tab] ? old : { ...old, [tab]: true });
     setActiveTab(tab);
     window.scrollTo({ top: 0 });
   };
@@ -1015,7 +1024,7 @@ export default function App() {
             {activeTab === "admin" && adminUser === currentUser.username && <Admin />}
             {/* Panels stay mounted so each keeps its state when you switch */}
             <div className={activeTab === "home" ? "block" : "hidden"}>
-              <Home
+              <Home initialFeed={initialFeed}
                 currentUser={currentUser}
                 userProfile={userProfile}
                 onPlayTrack={handlePlay}
@@ -1030,7 +1039,7 @@ export default function App() {
               />
             </div>
 
-            <div className={activeTab === "search" ? "block" : "hidden"}>
+            {visited.search && <div className={activeTab === "search" ? "block" : "hidden"}>
               <SearchPage
                 username={currentUser.username}
                 onPlayTrack={handlePlay}
@@ -1038,28 +1047,28 @@ export default function App() {
                 radioLoadingMood={radioLoadingMood}
                 currentTrack={currentTrack}
               />
-            </div>
+            </div>}
 
             <div className={activeTab === "library" ? "block" : "hidden"}>
-              <Library currentUser={currentUser} onPlayTrack={handlePlay} />
+              <Library enabled={!!visited.library} currentUser={currentUser} onPlayTrack={handlePlay} />
             </div>
 
-            <div className={activeTab === "journal" ? "block" : "hidden"}>
+            {visited.journal && <div className={activeTab === "journal" ? "block" : "hidden"}>
               <Journal
                 username={currentUser.username}
                 onPlayTrack={handlePlay}
                 onStartMoodRadio={startMoodRadio}
                 radioLoadingMood={radioLoadingMood}
               />
-            </div>
+            </div>}
 
-            <div className={activeTab === "community" ? "block" : "hidden"}>
+            {visited.community && <div className={activeTab === "community" ? "block" : "hidden"}>
               <Community username={currentUser.username} onPlayTrack={handlePlay} />
-            </div>
+            </div>}
 
-            <div className={activeTab === "profile" ? "block" : "hidden"}>
-              <Profile username={currentUser.username} userProfile={userProfile} onProfileUpdate={(p) => setUserProfile({...p, is_public: userProfile?.is_public})} onLogout={handleLogout} onOpenCommunity={() => navigate("community")} />
-            </div>
+            {visited.profile && <div className={activeTab === "profile" ? "block" : "hidden"}>
+              <Profile username={currentUser.username} userProfile={userProfile} onProfileUpdate={(p) => { setInitialFeed(null); setUserProfile({...p, is_public: userProfile?.is_public}); }} onLogout={handleLogout} onOpenCommunity={() => navigate("community")} />
+            </div>}
           </main>
         </div>
       )}

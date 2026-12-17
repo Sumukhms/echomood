@@ -43,6 +43,10 @@ class MongoManager:
             self.vault = GridFS(self.db, collection="vault_audio")
             self.db["vault_audio.files"].create_index("metadata.user_id")
             self.users.create_index("username", unique=True)
+            self.favorites.create_index([("username", 1), ("added_at", -1)])
+            self.playlists.create_index("user_id")
+            self.feedback.create_index([("username", 1), ("action", 1), ("mood", 1)])
+            self.db["mood_history"].create_index([("username", 1), ("timestamp", -1)])
 
     # ── auth ──────────────────────────────────────────────────────────────────
 
@@ -72,6 +76,12 @@ class MongoManager:
             "auth_version": secrets.token_hex(16),
         }})
         return result.modified_count == 1
+
+    def session_account(self, username):
+        query = {"username": username}
+        if isinstance(self.client, MongoClient):
+            return self.users.find_one(query, {"auth_version": 1, "preferences": 1, "is_public": 1})
+        return self.users.find_one(query)
 
     def get_auth_version(self, username):
         user = self.users.find_one({"username": username})

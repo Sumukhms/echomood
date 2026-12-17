@@ -121,10 +121,10 @@ def listening_pages(manager, catalog, analyzer):
             return jsonify(message="Listen to this mix for five seconds before rating it."), 409
         return jsonify(success=True)
 
-    def mix(mood, languages, daily=False, avoid=()):
+    def mix(mood, languages, daily=False, avoid=(), records=None):
         if catalog.discovery is None:
             return [], ""
-        records = recent()
+        records = recent() if records is None else records
         history = [row["track"] for row in records]
         likes = manager.get_user_favorites(g.username)
         affinity = Counter()
@@ -145,10 +145,13 @@ def listening_pages(manager, catalog, analyzer):
         if daily:
             # Rotate the indexed window through YouTube IDs, wrapping at the end.
             pivot = "yt:" + base64.urlsafe_b64encode(hashlib.sha256(seed.encode()).digest()).decode()[:11]
-            pool = list(catalog.discovery.find({**criteria, "key": {"$gte": pivot}}).sort("key", 1).limit(1500))
-            if len(pool) < 1500:
-                pool.extend(catalog.discovery.find({**criteria, "key": {"$lt": pivot}})
-                            .sort("key", 1).limit(1500 - len(pool)))
+            fields = {field: 1 for field in ("track_name", "artist_name", "file_url",
+                                             "cover_url", "video_id", "mood_tags")}
+            window = 320
+            pool = list(catalog.discovery.find({**criteria, "key": {"$gte": pivot}}, fields).sort("key", 1).limit(window).batch_size(window))
+            if len(pool) < window:
+                pool.extend(catalog.discovery.find({**criteria, "key": {"$lt": pivot}}, fields)
+                            .sort("key", 1).limit(window - len(pool)).batch_size(window))
         else:
             pool = list(catalog.discovery.aggregate([{"$match": criteria}, {"$sample": {"size": 500}}]))
         if not pool:
@@ -156,7 +159,10 @@ def listening_pages(manager, catalog, analyzer):
         # Include familiar tracks even when a large regional sample misses them.
         familiar = [t.get("file_url") for t in likes + history if isinstance(t.get("file_url"), str)]
         if familiar:
-            pool.extend(catalog.discovery.find({**criteria, "file_url": {"$in": familiar[:100]}}))
+            ids = [url.rsplit("=", 1)[-1] for url in familiar[:100]
+                   if url.startswith("https://www.youtube.com/watch?v=")]
+            if ids:
+                pool.extend(catalog.discovery.find({**criteria, "video_id": {"$in": ids}}))
         previous = {t["file_url"] for t in history[:30]}
         recent_artists = Counter(t.get("artist_name") for t in history[:8])
         def score(t):
@@ -198,13 +204,14 @@ def listening_pages(manager, catalog, analyzer):
 
     @api.get("/daily")
     def daily():
-        prefs = manager.get_user_profile(g.username).get("preferences", {})
+        prefs = (g.get("account") or manager.get_user_profile(g.username)).get("preferences", {})
         langs = [lang for lang in LANGUAGES if lang in prefs.get("languages", [])]
-        moods = Counter(row["track"]["mood"] for row in recent() if row["track"].get("mood"))
+        records = recent()
+        moods = Counter(row["track"]["mood"] for row in records if row["track"].get("mood"))
         mood = moods.most_common(1)[0][0] if moods else "happy"
-        tracks, reason = mix(mood, langs, daily=True)
+        tracks, reason = mix(mood, langs, daily=True, records=records)
         if not tracks and langs:
-            tracks, reason = mix(mood, [], daily=True)
+            tracks, reason = mix(mood, [], daily=True, records=records)
         return jsonify(tracks=tracks, reason=reason, mood=mood)
 
     @api.post("/dj")

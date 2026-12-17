@@ -17,8 +17,8 @@ EVENTS = ("visit", "start", "skip", "failure", "browser", "promise", "render")
 REASONS = ("file", "video", "timeout", "quota", "not_found", "error", "not_configured")
 
 
-def is_admin(db, username):
-    user = db.users.find_one({"username": username})
+def is_admin(db, username, account=None):
+    user = account if account is not None else db.users.find_one({"username": username})
     return bool(user and db.dashboard_admins.find_one({"_id": user["_id"], "enabled": True}))
 
 

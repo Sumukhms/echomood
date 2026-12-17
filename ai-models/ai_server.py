@@ -17,6 +17,7 @@ from bson import ObjectId
 import uuid
 import json
 from functools import lru_cache
+from home_speed import SharedReads, compact, measure, transport
 from threading import BoundedSemaphore, Lock
 import time
 import requests
@@ -36,7 +37,8 @@ app.wsgi_app = ProxyFix(
     app.wsgi_app, x_proto=1, x_host=1, x_for=int(os.getenv("AUTH_TRUSTED_PROXY_HOPS", "0")),
 )
 app.config["JSON_SORT_KEYS"] = False
-CORS(app)
+CORS(app, expose_headers=["Server-Timing", "X-Echo-Feed"], max_age=600)
+transport(app)
 
 app.config["UPLOAD_FOLDER"] = "temp_uploads"
 app.config["VAULT_FOLDER"] = "vault_audio"
@@ -147,8 +149,17 @@ def proxy_audio():
 @app.route("/api/profile", methods=["GET"])
 def get_profile():
     username = g.username
-    profile_data = db_manager.get_user_profile(username)
-    return jsonify({"success": True, "admin": is_admin(db_manager.db, username), "preferences": profile_data["preferences"], "is_public": profile_data["is_public"]})
+    preferences = g.account.get("preferences") or {"languages": [], "vibes": []}
+    result = dict(success=True, preferences=preferences, is_public=g.account.get("is_public", False),
+                  admin=measure("admin", is_admin, db_manager.db, username, g.account))
+    if request.args.get("home") == "1" and preferences.get("languages"):
+        try:
+            feed = get_library_home(bootstrap=True)
+            if isinstance(feed, Response):
+                result["feed"] = feed.get_json()
+        except PyMongoError:
+            app.logger.warning("Home preview unavailable")
+    return jsonify(result)
 
 @app.route("/api/profile", methods=["POST"])
 def update_profile():
@@ -161,6 +172,9 @@ def update_profile():
     # Invalidate cached library for this user
     with HOME_LOCK:
         HOME_CACHE.pop(username, None)
+        SAVED_AT[username] = time.perf_counter()
+        if len(SAVED_AT) > 256:
+            SAVED_AT.pop(next(iter(SAVED_AT)))
         
     return jsonify({"success": True})
 
@@ -444,6 +458,50 @@ def get_vault_tracks():
 # ── global library ────────────────────────────────────────────────────────────
 
 HOME_CACHE = {}
+SAVED_AT = {}
+PUBLIC_READS = SharedReads(256)
+POOLS = SharedReads(40)
+
+import random
+from threading import Thread
+
+POOL_FIELDS = {key: 1 for key in ("track_name", "artist_name", "file_url", "cover_url",
+                              "video_id", "languages", "mood_tags")}
+POOL_FIELDS["_id"] = 0
+
+def load_pool(language):
+    match = {"languages": language, "matched": True}
+    pivot = "yt:" + random.choice("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+    try:
+        rows = list(catalog.discovery.find({**match, "key": {"$gte": pivot}}, POOL_FIELDS)
+                    .sort("key", 1).limit(120).batch_size(120))
+        if len(rows) < 60:
+            rows.extend(catalog.discovery.find({**match, "key": {"$lt": pivot}}, POOL_FIELDS)
+                        .sort("key", 1).limit(120-len(rows)).batch_size(120))
+        return rows
+    except PyMongoError:
+        return []
+
+def preview_tracks(language):
+    return PUBLIC_READS.read(("preview", language),
+        lambda: catalog.browse("", "", size=16, language=language, suggest=True)[0], 600)
+
+
+def warm_catalog():
+    # One background reader, public catalog only. Never prime personalized feeds.
+    common = ("English", "Hindi", "Kannada", "Tamil", "Telugu", "Malayalam", "Punjabi", "Bengali", "Marathi")
+    for language in common:
+        try:
+            preview_tracks(language)
+        except PyMongoError:
+            continue
+    for language in common:
+        POOLS.read(language, lambda: load_pool(language), 900)
+
+
+if catalog.discovery is not None and os.getenv("DISABLE_YOUTUBE_PREFILL") != "1":
+    Thread(target=warm_catalog, daemon=True).start()
+
 HOME_LOCK = Lock()
 INDEX_WORKER = concurrent.futures.ThreadPoolExecutor(max_workers=1)
 INDEX_SLOTS = BoundedSemaphore(3)
@@ -470,13 +528,21 @@ def home_slot(username):
 
 
 def feed_response(username, slot, library, status, ttl=0):
-    prepared = catalog.prepare_library(library)
+    now = time.monotonic()
+    with HOME_LOCK:
+        prepared = slot.get("prepared") if status == "cached" and now < slot.get("ready_until", 0) else None
+    refresh = prepared is None
+    if refresh:
+        prepared = measure("playback", catalog.prepare_library, library)
     with HOME_LOCK:
         if HOME_CACHE.get(username) is not slot:
             return jsonify(message="Feed changed. Please reload.", retry=True), 409
         if ttl and any(prepared.values()):
             slot.update(library=library, expires=time.monotonic() + ttl)
-    response = jsonify(success=True, partial=status == "preview", library=prepared)
+        if refresh and slot.get("library") is library:
+            slot.update(prepared=prepared, ready_until=now + 90)
+    payload = compact(prepared) if request.args.get("compact") == "1" else {"library": prepared}
+    response = jsonify(success=True, partial=status == "preview", **payload)
     response.headers["X-Echo-Feed"] = status
     return response
 
@@ -588,15 +654,15 @@ def fetch_itunes_category(query, limit=20, country="US", *, home=False):
     return tracks
 
 @app.route("/api/library/home", methods=["GET"])
-def get_library_home():
+def get_library_home(bootstrap=False):
     username = g.username
     slot = home_slot(username)
-    preferences = db_manager.get_user_profile(username).get("preferences") or {}
+    preferences = g.account.get("preferences") or {}
     languages = list(preferences.get("languages") or [])
     vibes = list(preferences.get("vibes") or [])
     signature = (tuple(languages), tuple(vibes))
     with HOME_LOCK:
-        if HOME_CACHE.get(username) is not slot:
+        if HOME_CACHE.get(username) is not slot or SAVED_AT.get(username, 0) > g.started:
             return jsonify(message="Feed changed. Please reload.", retry=True), 409
         # Profile updates can arrive through a different worker.
         if slot.get("preferences", signature) != signature:
@@ -606,12 +672,14 @@ def get_library_home():
     if cached:
         return feed_response(username, slot, cached, "cached")
 
-    if request.args.get("preview") == "1" and catalog.discovery is not None:
+    if (bootstrap or request.args.get("preview") == "1") and catalog.discovery is not None:
         language = next((lang for lang in languages if lang in LANGUAGES), "")
-        tracks, _, _ = catalog.browse("", "", size=16, language=language, suggest=True)
+        tracks = measure("preview", preview_tracks, language)
         if tracks:
             name = f"{language} picks" if language else "Catalog picks"
             return feed_response(username, slot, {name: tracks}, "preview")
+    if bootstrap:
+        return None
 
     if not languages:
         languages = ["English", "Hindi"]
@@ -729,22 +797,9 @@ def get_library_home():
     # Reuse one indexed window per language across its mood shelves.
     from regional_catalog import tags_for
     pools = {}
-    fields = {key: 1 for key in ("track_name", "artist_name", "file_url", "cover_url",
-                                  "video_id", "languages", "mood_tags")}
-    fields["_id"] = 0
-
-    def load_pool(language):
-        match = {"languages": language, "matched": True}
-        pivot = "yt:" + random.choice("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
-        try:
-            rows = list(catalog.discovery.find({**match, "key": {"$gte": pivot}}, fields)
-                        .sort("key", 1).limit(180).batch_size(180))
-            if len(rows) < 60:
-                rows.extend(catalog.discovery.find({**match, "key": {"$lt": pivot}}, fields)
-                            .sort("key", 1).limit(180-len(rows)).batch_size(180))
-            return rows
-        except PyMongoError:
-            return []
+    def itunes(query, limit, country):
+        return PUBLIC_READS.read(("apple", query, limit, country),
+            lambda: fetch_itunes_category(query, limit=limit, country=country, home=True), 3600)
 
     def fetch_category(title, query):
         indian_langs = ['hindi', 'kannada', 'tamil', 'telugu', 'malayalam', 'punjabi', 'bengali', 'marathi', 'gujarati', 'urdu', 'bollywood', 'desi']
@@ -754,8 +809,8 @@ def get_library_home():
             artist_tracks = []
             
             def fetch_single_artist(artist_key):
-                tracks = fetch_itunes_category(artist_key, limit=8, country=country_code, home=True)
-                return [track for track in tracks if artist_key.casefold() in track["artist_name"].casefold()]
+                tracks = itunes(artist_key, 8, country_code)
+                return [track for track in tracks if artist_key.casefold() in track["artist_name"].casefold()][:1]
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=5) as executor:
                 results = executor.map(fetch_single_artist, selected_artists)
@@ -767,12 +822,14 @@ def get_library_home():
 
         language = next((lang for lang in LANGUAGES if lang.lower() in query.lower().split()), "")
         merged_tracks = []
+        if not language and any(word in query.lower() for word in ("bollywood", "desi")):
+            language = "Hindi"
         if language in pools:
             moods = set(tags_for(query))
             merged_tracks = [t for t in pools[language].result()
                              if not moods or moods.intersection(t.get("mood_tags", []))]
         if not merged_tracks:
-            merged_tracks = fetch_itunes_category(query, limit=16, country=country_code, home=True)
+            merged_tracks = list(itunes(query, 16, country_code))
 
         random.shuffle(merged_tracks)
         
@@ -795,9 +852,18 @@ def get_library_home():
 
     # Run fetches concurrently to speed up the dashboard loading
     temp_results = {}
+    def timed_pool(lang):
+        start = time.perf_counter()
+        rows = POOLS.read(lang, lambda: load_pool(lang), 900)
+        elapsed = (time.perf_counter() - start) * 1000
+        pool_times.append(elapsed)
+        return rows
+
+    pool_times = []
+    shelf_start = time.perf_counter()
     with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
         if catalog.discovery is not None:
-            pools = {lang: executor.submit(load_pool, lang) for lang in LANGUAGES if lang in languages}
+            pools = {lang: executor.submit(timed_pool, lang) for lang in LANGUAGES if lang in languages}
         future_to_title = {executor.submit(fetch_category, title, query): title for title, query in unique_categories.items()}
         for future in concurrent.futures.as_completed(future_to_title):
             title = future_to_title[future]
@@ -808,6 +874,8 @@ def get_library_home():
                 print(f"Category {title} generated an exception: {exc}")
                 temp_results[title] = []
                 
+    g.timings["pools"] = max(pool_times, default=0)
+    g.timings["shelves"] = (time.perf_counter() - shelf_start) * 1000
     # Reconstruct library strictly in the priority order defined in unique_categories
     for title in unique_categories.keys():
         if title in temp_results and temp_results[title]:

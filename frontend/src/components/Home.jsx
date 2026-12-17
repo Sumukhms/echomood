@@ -49,12 +49,24 @@ const TUNE_OPTIONS = [
   { id: "moodier", label: "Moodier", icon: "🌧️" },
 ];
 
-export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDetected, onStartMoodRadio, radioLoadingMood, currentTrack, nowMood, onTuneMix, tuneTargets, tuneLoading }) {
+function unpackFeed(data) {
+  if (!data?.songs || !data?.shelves) return data?.library ?? {};
+  const songs = data.songs.map(song => {
+    const id = song.video_id;
+    if (!id || song.file_url) return song;
+    return { ...song, file_url: "https://www.youtube.com/watch?v=" + id,
+      cover_url: song.cover_url ?? ("https://i.ytimg.com/vi/" + id + "/mqdefault.jpg") };
+  });
+  return Object.fromEntries(Object.entries(data.shelves).map(([name, ids]) =>
+    [name, ids.map(index => songs[index])]));
+}
+
+export default function Home({ initialFeed, currentUser, userProfile, onPlayTrack, onMoodDetected, onStartMoodRadio, radioLoadingMood, currentTrack, nowMood, onTuneMix, tuneTargets, tuneLoading }) {
   const username = currentUser?.username;
   const mix = useDailyMix(username);
   const [artistRequest, setArtistRequest] = useState(null);
-  const [libraryData, setLibraryData] = useState({});
-  const [isLoading, setIsLoading] = useState(true);
+  const [libraryData, setLibraryData] = useState(() => unpackFeed(initialFeed));
+  const [isLoading, setIsLoading] = useState(!initialFeed);
   const [error, setError] = useState("");
   const [activePlaylist, setActivePlaylist] = useState(null);
   const [aiMix, setAiMix] = useState(null);
@@ -84,7 +96,7 @@ export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDete
     const load = async (preview, retry = true) => {
       try {
         return await axios.get("http://localhost:5000/api/library/home", {
-          params: preview ? { preview: 1 } : {}, signal: controller.signal,
+          params: { compact: 1, preview: preview ? 1 : 0 }, signal: controller.signal,
         });
       } catch (err) {
         if (retry && !controller.signal.aborted && err.response?.status === 409 && err.response.data?.retry) {
@@ -96,17 +108,18 @@ export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDete
     const fetchLibrary = async () => {
       let displayed = false;
       try {
-        setIsLoading(true);
+        setIsLoading(!initialFeed);
         setError("");
-        const { data } = await load(true);
+        const data = initialFeed || (await load(true)).data;
         if (controller.signal.aborted) return;
-        setLibraryData(data.library ?? {});
+        setLibraryData(unpackFeed(data));
         if (data.partial) {
           displayed = true;
           setIsLoading(false);
           const full = await load(false);
-          if (!controller.signal.aborted && Object.keys(full.data.library || {}).length) {
-            setLibraryData(full.data.library);
+          const shelves = unpackFeed(full.data);
+          if (!controller.signal.aborted && Object.values(shelves).some(rows => rows.length)) {
+            setLibraryData(shelves);
           }
         }
       } catch {
@@ -119,7 +132,7 @@ export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDete
     };
     fetchLibrary();
     return () => controller.abort();
-  }, [username, userProfile]);
+  }, [username, userProfile, initialFeed]);
 
   const vibeStats = useMemo(() => {
     if (vibeHistory.length === 0) return null;
@@ -214,6 +227,9 @@ export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDete
   }, [libraryData]);
   const discover = discoverPool.slice(0, discoverCount);
 
+  const firstShelf = Object.entries(libraryData).find(([name, rows]) =>
+    name !== "Popular Artists" && rows?.length && rows[0].file_url);
+  const quickSongs = firstShelf?.[1] || [];
   const currentKey = currentTrack?.file_url || currentTrack?.preview_url;
   const isCurrent = (t) => !!currentKey && (t.file_url || t.preview_url) === currentKey;
 
@@ -250,7 +266,7 @@ export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDete
       >
         <div className="relative aspect-square w-full rounded-lg overflow-hidden bg-zinc-900 shadow-lg">
           <div className="w-full h-full grid grid-cols-2 grid-rows-2">
-            {covers.map((c, i) => <img key={i} src={c} alt="" className="w-full h-full object-cover" />)}
+            {covers.map((c, i) => <img key={i} loading="lazy" decoding="async" src={c} alt="" className="w-full h-full object-cover" />)}
             {Array.from({ length: 4 - covers.length }).map((_, i) => <div key={`e${i}`} className="bg-zinc-800" />)}
           </div>
           <button
@@ -375,6 +391,22 @@ export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDete
         <DailyArtwork mix={mix} onPlayTrack={onPlayTrack} />
       </section>
 
+      {!isLoading && quickSongs.length > 0 && (
+        <section aria-label="Quick play" className="quick-play">
+          <div className="room-title"><h2 className={sectionTitle}>Quick play</h2>
+            <button className="btn-ghost" onClick={() => onPlayTrack(quickSongs[0], quickSongs)}>Play all</button>
+          </div>
+          <div className="recent-grid">
+            {quickSongs.slice(0, 6).map(track => (
+              <button key={track.file_url} onClick={() => onPlayTrack(track, quickSongs)}>
+                <img src={track.cover_url || "/logo.png"} width="48" height="48" alt="" />
+                <span><strong>{track.track_name}</strong><small>{track.artist_name}</small></span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* AI mix result */}
       {aiMix && (
         <section
@@ -497,7 +529,7 @@ export default function Home({ currentUser, userProfile, onPlayTrack, onMoodDete
                     >
                       <div className="w-full aspect-square rounded-full overflow-hidden shadow-lg">
                         {track.artist_image_url ? (
-                          <img src={track.artist_image_url} alt="" className="w-full h-full object-cover" />
+                          <img loading="lazy" src={track.artist_image_url} alt="" className="w-full h-full object-cover" />
                         ) : (
                           <div className="w-full h-full bg-surface-3 flex items-center justify-center text-4xl text-zinc-400 font-bold">
                             {track.artist_name?.charAt(0)}

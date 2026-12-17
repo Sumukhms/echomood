@@ -24,6 +24,7 @@ class OperationsTests(unittest.TestCase):
         self.db = mongomock.MongoClient().test
         users = MongoManager.__new__(MongoManager)
         users.registration_lock = Lock()
+        users.client = self.db.client
         users.db, users.users = self.db, self.db.users
         app = Flask(__name__)
         app.testing = True
@@ -124,6 +125,12 @@ class ApplicationTests(unittest.TestCase):
             with patch.object(ai_server.catalog, "_cached", return_value={}) as matches:
                 cached = client.get("/api/library/home?preview=1", headers=auth).json
                 self.assertEqual(cached["library"], home)
+                bootstrap = client.get("/api/profile?home=1&compact=1", headers=auth).json["feed"]
+                self.assertFalse(bootstrap["partial"])
+                self.assertIn("Kannada Top Hits", bootstrap["shelves"])
+                matches.assert_not_called()
+                ai_server.HOME_CACHE["viewer"]["ready_until"] = 0
+                client.get("/api/library/home", headers=auth)
                 matches.assert_called_once()
                 provider.assert_not_called()
             path = "/api/library/home"

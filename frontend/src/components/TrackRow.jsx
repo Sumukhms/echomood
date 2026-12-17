@@ -68,6 +68,7 @@ export default function TrackRow({ track, index, onPlay, username, isLiked, onTo
         </div>
       )}
       <img
+        loading="lazy" decoding="async"
         src={track.cover_url || "/logo.png"}
         alt=""
         className="w-11 h-11 sm:w-12 sm:h-12 rounded object-cover bg-zinc-800 shrink-0"

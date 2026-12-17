@@ -12,7 +12,7 @@ const TABS = [
   { id: 'uploads', label: 'Uploads' },
 ];
 
-export default function Library({ currentUser, onPlayTrack }) {
+export default function Library({ currentUser, onPlayTrack, enabled = true }) {
   const [tab, setTab] = useState('playlists');
   const [loadFailed, setLoadFailed] = useState(false);
   const [favorites, setFavorites] = useState([]);
@@ -45,10 +45,11 @@ export default function Library({ currentUser, onPlayTrack }) {
   }, [currentUser]);
 
   useEffect(() => {
+    if (!enabled) return;
     fetchLibraryData();
     window.addEventListener('libraryUpdate', fetchLibraryData);
     return () => window.removeEventListener('libraryUpdate', fetchLibraryData);
-  }, [fetchLibraryData]);
+  }, [fetchLibraryData, enabled]);
 
   useEffect(() => {
     const open = (e) => {

@@ -1,4 +1,5 @@
 import hashlib
+from home_speed import measure
 import os
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -72,11 +73,13 @@ def configure_account_auth(app, users):
             )
         except jwt.InvalidTokenError:
             return failure("Your session has expired or is invalid. Sign in again.", 401)
-        version = users.get_auth_version(claims["sub"])
+        account = measure("account", users.session_account, claims["sub"])
+        version = account.get("auth_version", "0") if account else None
         if version is None or version != claims["ver"]:
             return failure("Your session has expired or is invalid. Sign in again.", 401)
         g.username = claims["sub"]
         g.auth_version = version
+        g.account = account
 
     @app.after_request
     def disable_account_caching(response):
