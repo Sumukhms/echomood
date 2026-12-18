@@ -1,17 +1,17 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import { lazy, Suspense, useState, useCallback, useEffect, useRef } from "react";
 import axios from "axios";
-import { clearSession, readSession, sessionExpiredEvent } from "./api";
-import Onboarding from "./components/Onboarding";
+import { homeGet, clearSession, readSession, sessionExpiredEvent } from "./api";
+const Onboarding = lazy(() => import("./components/Onboarding"));
 import GlobalPlayer from "./components/GlobalPlayer";
 import AuthScreen from "./components/AuthScreen";
 import Home from "./components/Home";
 import Sidebar from "./components/Sidebar";
-import Profile from "./components/Profile";
+const Profile = lazy(() => import("./components/Profile"));
 import Library from "./components/Library";
-import Community from "./components/Community";
-import Journal from "./components/Journal";
+const Community = lazy(() => import("./components/Community"));
+const Journal = lazy(() => import("./components/Journal"));
 import Toaster from "./components/Toaster";
-import SearchPage from "./components/SearchPage";
+const SearchPage = lazy(() => import("./components/SearchPage"));
 import { NAV_ITEMS } from "./components/navItems";
 import { toast, copyWithToast } from "./toast";
 
@@ -48,7 +48,7 @@ const getMoodBackground = (mood) => {
     : "radial-gradient(120% 60% at 50% 0%, rgba(212,175,55,0.07) 0%, rgba(9,9,11,0) 70%)";
 };
 
-import Admin from "./components/Admin";
+const Admin = lazy(() => import("./components/Admin"));
 import { report } from "./usage";
 
 export default function App() {
@@ -149,7 +149,7 @@ export default function App() {
   useEffect(() => {
     if (currentUser?.username) {
       const controller = new AbortController();
-      axios.get("http://localhost:5000/api/profile?home=1&compact=1", { signal: controller.signal })
+      homeGet("/profile?home=1&compact=1", controller.signal)
         .then(res => {
           if (controller.signal.aborted) return;
           setInitialFeed(res.data.feed || null);
@@ -979,7 +979,7 @@ export default function App() {
         /* First run: straight into setup, no extra "initialize" step */
         <div className="relative z-10 min-h-screen flex flex-col items-center justify-center px-4 py-10">
           <h1 className="font-serif italic text-4xl text-white mb-2">Echomood</h1>
-          <Onboarding onComplete={handleOnboardingComplete} username={currentUser?.username} />
+          <Suspense fallback={<p role="status">Loading...</p>}><Onboarding onComplete={handleOnboardingComplete} username={currentUser?.username} /></Suspense>
         </div>
       ) : (
         <div className="relative z-10 flex min-h-screen">
@@ -1021,7 +1021,7 @@ export default function App() {
               </div>
             </div>
 
-            {activeTab === "admin" && adminUser === currentUser.username && <Admin />}
+            {activeTab === "admin" && adminUser === currentUser.username && <Suspense fallback={<p role="status">Loading...</p>}><Admin /></Suspense>}
             {/* Panels stay mounted so each keeps its state when you switch */}
             <div className={activeTab === "home" ? "block" : "hidden"}>
               <Home initialFeed={initialFeed}
@@ -1040,13 +1040,13 @@ export default function App() {
             </div>
 
             {visited.search && <div className={activeTab === "search" ? "block" : "hidden"}>
-              <SearchPage
+              <Suspense fallback={<p role="status">Loading...</p>}><SearchPage
                 username={currentUser.username}
                 onPlayTrack={handlePlay}
                 onStartMoodRadio={startMoodRadio}
                 radioLoadingMood={radioLoadingMood}
                 currentTrack={currentTrack}
-              />
+              /></Suspense>
             </div>}
 
             <div className={activeTab === "library" ? "block" : "hidden"}>
@@ -1054,20 +1054,20 @@ export default function App() {
             </div>
 
             {visited.journal && <div className={activeTab === "journal" ? "block" : "hidden"}>
-              <Journal
+              <Suspense fallback={<p role="status">Loading...</p>}><Journal
                 username={currentUser.username}
                 onPlayTrack={handlePlay}
                 onStartMoodRadio={startMoodRadio}
                 radioLoadingMood={radioLoadingMood}
-              />
+              /></Suspense>
             </div>}
 
             {visited.community && <div className={activeTab === "community" ? "block" : "hidden"}>
-              <Community username={currentUser.username} onPlayTrack={handlePlay} />
+              <Suspense fallback={<p role="status">Loading...</p>}><Community username={currentUser.username} onPlayTrack={handlePlay} /></Suspense>
             </div>}
 
             {visited.profile && <div className={activeTab === "profile" ? "block" : "hidden"}>
-              <Profile username={currentUser.username} userProfile={userProfile} onProfileUpdate={(p) => { setInitialFeed(null); setUserProfile({...p, is_public: userProfile?.is_public}); }} onLogout={handleLogout} onOpenCommunity={() => navigate("community")} />
+              <Suspense fallback={<p role="status">Loading...</p>}><Profile username={currentUser.username} userProfile={userProfile} onProfileUpdate={(p) => { setInitialFeed(null); setUserProfile({...p, is_public: userProfile?.is_public}); }} onLogout={handleLogout} onOpenCommunity={() => navigate("community")} /></Suspense>
             </div>}
           </main>
         </div>

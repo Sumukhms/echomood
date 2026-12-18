@@ -45,6 +45,8 @@ class HomeSpeedTests(unittest.TestCase):
         compressed = client.get(path, headers={"Accept-Encoding": "gzip"})
         self.assertEqual(gzip.decompress(compressed.data), plain.data)
         self.assertIn("Accept-Encoding", compressed.vary)
+        self.assertEqual(compressed.headers["Timing-Allow-Origin"], "https://echomood-app.vercel.app")
+        self.assertTrue(compressed.cache_control.no_store)
         self.assertIn("total;dur=", compressed.headers["Server-Timing"])
 
     def test_compact_keeps_original_intact(self):

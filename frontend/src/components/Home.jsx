@@ -1,3 +1,4 @@
+import { homeGet } from "../api";
 import { useDailyMix } from "./useMusic";
 import ListeningRoom, { DailyArtwork } from "./ListeningRoom";
 import MoodJourney from "./MoodJourney";
@@ -95,9 +96,7 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
     const controller = new AbortController();
     const load = async (preview, retry = true) => {
       try {
-        return await axios.get("http://localhost:5000/api/library/home", {
-          params: { compact: 1, preview: preview ? 1 : 0 }, signal: controller.signal,
-        });
+        return await homeGet("/library/home?compact=1&preview=" + (preview ? 1 : 0), controller.signal);
       } catch (err) {
         if (retry && !controller.signal.aborted && err.response?.status === 409 && err.response.data?.retry) {
           return load(preview, false);

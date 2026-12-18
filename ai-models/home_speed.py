@@ -57,10 +57,12 @@ def transport(app):
     @app.after_request
     def finish(response):
         if request.method != "GET" or request.path not in {
-            "/api/profile", "/api/library/home", "/api/music/releases",
+            "/api/health", "/api/profile", "/api/library/home", "/api/music/releases",
             "/api/listening/daily", "/api/library/discover"
         } or response.status_code != 200:
             return response
+        # Resource Timing is visible only to the production web origin.
+        response.headers["Timing-Allow-Origin"] = "https://echomood-app.vercel.app"
         response.cache_control.no_store = True
         response.vary.add("Accept-Encoding")
         if (request.accept_encodings["gzip"] > 0 and not response.headers.get("Content-Encoding")

@@ -27,8 +27,22 @@ export function saveSession(session) {
 }
 
 export function clearSession() {
+  window.echoStartup?.stop();
   sessionStorage.removeItem(sessionKey);
   localStorage.removeItem("echomood_user");
+}
+
+// Early responses are consumed once. Use the standard interceptor path for
+// failures (including session expiry), subsequent refreshes and other origins.
+export async function homeGet(path, signal) {
+  const session = readSession();
+  const early = window.echoStartup?.take(path);
+  if (early) {
+    const data = await early;
+    if (signal.aborted || session?.token !== readSession()?.token) throw new axios.CanceledError();
+    if (data) return { data };
+  }
+  return axios.get(apiBaseUrl + "/api" + path, { signal });
 }
 
 axios.interceptors.request.use((config) => {

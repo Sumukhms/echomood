@@ -1,9 +1,22 @@
+import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
+let apiBase
 export default defineConfig({
   plugins: [
+    {
+      name: 'early-home',
+      apply: 'build',
+      configResolved(config) { apiBase = config.env.VITE_API_BASE_URL },
+      transformIndexHtml(html) {
+        const base = apiBase
+        if (base && new URL(base, 'https://echomood-app.vercel.app').origin !== 'https://sumukh25-echomood-api.hf.space') return html
+        const source = readFileSync(new URL('./src/earlyHome.js', import.meta.url), 'utf8')
+        return html.replace('<meta charset="UTF-8" />', tag => tag + '<script>' + source + '</script>')
+      },
+    },
     react(),
     VitePWA({
       registerType: 'autoUpdate',

@@ -16,5 +16,6 @@ import { registerSW } from 'virtual:pwa-register'
 
 // Register Service Worker for PWA
 if ('serviceWorker' in navigator) {
-  registerSW({ immediate: true })
+  // Keep precaching the secondary bundles off the initial home request path.
+  setTimeout(() => registerSW({ immediate: true }), 6000)
 }
