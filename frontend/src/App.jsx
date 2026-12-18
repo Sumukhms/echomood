@@ -11,6 +11,7 @@ import Library from "./components/Library";
 const Community = lazy(() => import("./components/Community"));
 const Journal = lazy(() => import("./components/Journal"));
 import Toaster from "./components/Toaster";
+import ConnectionStatus from "./components/ConnectionStatus";
 const SearchPage = lazy(() => import("./components/SearchPage"));
 import { NAV_ITEMS } from "./components/navItems";
 import { toast, copyWithToast } from "./toast";
@@ -140,7 +141,8 @@ export default function App() {
   }, []);
 
   // Deep-link pending play (for users who aren't logged in yet)
-  const [pendingPlay, setPendingPlay] = useState(null);
+  // A shared ?play=<song> link: remembered at startup, played once signed in (effect below)
+  const [pendingPlay, setPendingPlay] = useState(() => new URLSearchParams(window.location.search).get("play"));
 
   // Player Modes
   const [isShuffle, setIsShuffle] = useState(false);
@@ -168,26 +170,10 @@ export default function App() {
     }
   }, [currentUser]);
 
-  // Deep-Link Sharing Parser
+  // Remove ?play= from the address bar once read, so a reload doesn't replay it
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const playQuery = params.get("play");
-    if (playQuery) {
+    if (new URLSearchParams(window.location.search).has("play")) {
       window.history.replaceState({}, document.title, window.location.pathname);
-      if (currentUser?.username && systemActive === true) {
-        // User is logged in and has profile — play immediately
-        axios.get(`http://localhost:5000/api/library/search?q=${encodeURIComponent(playQuery)}&username=${currentUser.username}`)
-          .then(res => {
-            if (res.data.success && res.data.results?.length > 0) {
-              setQueue([normaliseTrack(res.data.results[0])]);
-              setCurrentTrackIndex(0);
-            }
-          })
-          .catch(err => console.error("Deep-link error:", err));
-      } else {
-        // User not logged in yet — store for later
-        setPendingPlay(playQuery);
-      }
     }
   }, []);
 
@@ -728,7 +714,7 @@ export default function App() {
                         <button 
                           onClick={() => copyWithToast(partyCode, "Room code copied")}
                           className="p-2 bg-white/5 hover:bg-white/10 rounded-lg transition-colors border border-white/10"
-                          title="Copy Code"
+                          title="Copy Code" aria-label="Copy Code"
                         >
                           <svg className="w-4 h-4 text-zinc-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
                         </button>
@@ -849,7 +835,7 @@ export default function App() {
                               <p className="text-sm text-white truncate font-medium group-hover:text-gold-400 transition-colors">{track.track_name}</p>
                               <p className="meta truncate">{track.artist_name}</p>
                             </div>
-                            <button
+                            <button aria-label="Upvote this song"
                               onClick={() => upvoteTrack(idx)}
                               className={`flex items-center gap-1.5 px-3 py-1.5 border rounded-full text-xs transition-all shadow-inner ${
                                 track.voted_by?.includes(currentUser?.username || "Guest") 
@@ -912,7 +898,7 @@ export default function App() {
                           placeholder="Send a message..."
                           className="input flex-1 py-2"
                         />
-                        <button
+                        <button aria-label="Send message"
                           type="submit"
                           disabled={!chatInput.trim()}
                           className="btn-primary w-10 h-10 px-0 py-0 shrink-0"
@@ -945,6 +931,7 @@ export default function App() {
       className="relative min-h-screen font-sans text-zinc-200 bg-zinc-950 overflow-x-clip"
       style={{ paddingBottom: "calc(var(--player-space, 0px) + var(--nav-space, 0px))" }}
     >
+      <a href="#main" className="skip-link">Skip to content</a>
       {/* Background: solid dark with a soft glow tinted by the current mood */}
       <div
         className="fixed inset-x-0 top-0 h-[70vh] z-0 pointer-events-none transition-[background] duration-1000"
@@ -994,7 +981,7 @@ export default function App() {
             onLogout={handleLogout}
           />
 
-          <main className="flex-1 min-w-0 px-4 sm:px-6 lg:px-10 pt-4 pb-10">
+          <main id="main" tabIndex={-1} className="flex-1 min-w-0 px-4 sm:px-6 lg:px-10 pt-4 pb-10 focus:outline-none">
             {/* Top bar: logo on mobile, profile on all sizes */}
             <div className="flex items-center justify-between md:justify-end mb-4 md:mb-6">
               <span className="md:hidden font-serif italic text-2xl text-white">Echomood</span>
@@ -1079,6 +1066,7 @@ export default function App() {
           {NAV_ITEMS.map(({ id, label, short, icon }) => (
             <button
               key={id}
+              aria-current={activeTab === id ? "page" : undefined}
               onClick={() => navigate(id)}
               className={`flex flex-col items-center justify-center flex-1 h-full gap-0.5 transition-colors ${
                 activeTab === id ? "text-gold-500" : "text-zinc-400 hover:text-white"
@@ -1107,6 +1095,7 @@ export default function App() {
       )}
 
       <Toaster />
+      <ConnectionStatus />
 
       <GlobalPlayer
         queue={queue}

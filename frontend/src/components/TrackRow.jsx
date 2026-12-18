@@ -92,7 +92,7 @@ export default function TrackRow({ track, index, onPlay, username, isLiked, onTo
           className={`p-2 shrink-0 transition-colors ${
             isLiked ? "text-gold-400" : "text-zinc-500 hover:text-white sm:opacity-0 sm:group-hover:opacity-100"
           }`}
-          title={isLiked ? "Remove from Liked Songs" : "Save to Liked Songs"}
+          title={isLiked ? "Remove from Liked Songs" : "Save to Liked Songs"} aria-label={isLiked ? "Remove from Liked Songs" : "Save to Liked Songs"}
         >
           <svg className="w-5 h-5" viewBox="0 0 24 24" fill={isLiked ? "currentColor" : "none"} stroke="currentColor" strokeWidth={2}>
             <path strokeLinecap="round" strokeLinejoin="round" d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z" />
@@ -104,7 +104,7 @@ export default function TrackRow({ track, index, onPlay, username, isLiked, onTo
           <button
             onClick={openMenu}
             className="p-2 text-zinc-500 hover:text-white sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
-            title="Add to playlist"
+            title="Add to playlist" aria-label="Add to playlist"
           >
             <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M12 5v14M5 12h14" />

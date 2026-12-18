@@ -53,6 +53,17 @@ const UNAVAILABLE_MESSAGES = {
   quota: "Today's new-song limit is reached, skipping to saved songs",
 };
 
+const FLAT_EQ = { 60: 0, 230: 0, 910: 0, 3600: 0, 14000: 0 };
+const MOOD_EQ = {
+  energetic: { 60: 8, 230: 4, 910: 0, 3600: 2, 14000: 2 },
+  party: { 60: 8, 230: 4, 910: 0, 3600: 2, 14000: 2 },
+  calm: { 60: -2, 230: -1, 910: 0, 3600: -4, 14000: -6 },
+  sleepy: { 60: -2, 230: -1, 910: 0, 3600: -4, 14000: -6 },
+  focused: { 60: 0, 230: 2, 910: -6, 3600: 2, 14000: 0 },
+  "lo-fi": { 60: 0, 230: 2, 910: -6, 3600: 2, 14000: 0 },
+  happy: { 60: 2, 230: 2, 910: 2, 3600: 6, 14000: 6 },
+};
+
 const shouldRestartCurrent = (repeatMode, queueLength) =>
   repeatMode === 2 || (repeatMode === 1 && queueLength <= 1);
 
@@ -225,7 +236,7 @@ export default function GlobalPlayer({
     fetchMeta();
   }, [username, currentTrack]);
 
-  const fetchPlaylists = async () => {
+  const fetchPlaylists = useCallback(async () => {
     if (!username) return;
     try {
       const plRes = await axios.get(`http://localhost:5000/api/playlists/all?username=${username}&_t=${Date.now()}`);
@@ -233,30 +244,34 @@ export default function GlobalPlayer({
     } catch (err) {
       console.error("Failed to fetch playlists for player", err);
     }
-  };
+  }, [username]);
 
   // Playlists load with the first song (above); here we only keep them fresh.
   // No fetch at startup, so it can't compete with the first-songs request.
   useEffect(() => {
     window.addEventListener('libraryUpdate', fetchPlaylists);
     return () => window.removeEventListener('libraryUpdate', fetchPlaylists);
-  }, [username]);
+  }, [fetchPlaylists]);
 
-  // Sleep Timer Effect
+  // Sleep timer: counts down once a minute and stops the music when it reaches zero
+  const sleepRef = useRef(sleepTimer);
+  useEffect(() => { sleepRef.current = sleepTimer; });
+  const sleepOn = sleepTimer !== null;
   useEffect(() => {
-    if (sleepTimer === null) return;
-    if (sleepTimer <= 0) {
+    if (!sleepOn) return;
+    const interval = setInterval(() => {
+      const next = (sleepRef.current ?? 0) - 1;
+      if (next > 0) {
+        setSleepTimer(next);
+        return;
+      }
       // isPlaying=false only pauses the <audio> element; the YouTube player must be paused explicitly
       ytPlayerRef.current?.pauseVideo?.();
       setIsPlaying(false);
       setSleepTimer(null);
-      return;
-    }
-    const interval = setInterval(() => {
-      setSleepTimer(prev => (prev > 0 ? prev - 1 : 0));
-    }, 1000 * 60); // Decrement every minute
+    }, 1000 * 60);
     return () => clearInterval(interval);
-  }, [sleepTimer]);
+  }, [sleepOn]);
 
   const toggleLike = async () => {
     if (!username || !currentTrack) return;
@@ -606,6 +621,10 @@ export default function GlobalPlayer({
     }
   }, [volume, isMuted, resolvedUrl, isExternal, currentTime, duration, isPlaying]);
 
+  // The audio graph is built once; it reads the EQ values current at that moment
+  const eqBandsRef = useRef(eqBands);
+  useEffect(() => { eqBandsRef.current = eqBands; });
+
   // Setup Web Audio API Equalizer & Analyser
   useEffect(() => {
     if (!audioRef.current) return;
@@ -625,7 +644,7 @@ export default function GlobalPlayer({
           filter.type = freq === 60 ? "lowshelf" : freq === 14000 ? "highshelf" : "peaking";
           filter.frequency.value = freq;
           filter.Q.value = 1;
-          filter.gain.value = eqBands[freq] || 0;
+          filter.gain.value = eqBandsRef.current[freq] || 0;
           return filter;
         });
         
@@ -675,34 +694,13 @@ export default function GlobalPlayer({
     }
   };
 
-  // Apply mood-based EQ settings
-  useEffect(() => {
-    if (!biquadFilterRef.current || !currentTrack) return;
-    
-    const mood = (currentTrack.mood || "calm").toLowerCase();
-    
-    // Reset defaults
-    switch (mood) {
-      case "energetic":
-      case "party":
-        setEqBands({ 60: 8, 230: 4, 910: 0, 3600: 2, 14000: 2 });
-        break;
-      case "calm":
-      case "sleepy":
-        setEqBands({ 60: -2, 230: -1, 910: 0, 3600: -4, 14000: -6 });
-        break;
-      case "focused":
-      case "lo-fi":
-        setEqBands({ 60: 0, 230: 2, 910: -6, 3600: 2, 14000: 0 });
-        break;
-      case "happy":
-        setEqBands({ 60: 2, 230: 2, 910: 2, 3600: 6, 14000: 6 });
-        break;
-      default:
-        setEqPreset('flat');
-        break;
-    }
-  }, [currentTrack]);
+  // Apply a mood-based EQ preset whenever a new song starts
+  const moodEqKey = currentTrack ? `${trackUrl}|${(currentTrack.mood || "calm").toLowerCase()}` : null;
+  const [appliedMoodEq, setAppliedMoodEq] = useState(null);
+  if (moodEqKey !== appliedMoodEq) {
+    setAppliedMoodEq(moodEqKey);
+    if (currentTrack) setEqBands(MOOD_EQ[(currentTrack.mood || "calm").toLowerCase()] || FLAT_EQ);
+  }
 
   // Canvas Visualizer
   useEffect(() => {
@@ -894,7 +892,7 @@ export default function GlobalPlayer({
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [togglePlayback, duration, isExternal, skipForward, playPrevious, volume]);
+  }, [togglePlayback, duration, isExternal, skipForward, playPrevious, volume, isGuest]);
 
   const handleSeek = (e) => {
     const next = Number(e.target.value);
@@ -906,6 +904,69 @@ export default function GlobalPlayer({
       audioRef.current.currentTime = next;
     }
   };
+
+  // ── Lock screen, notification shade and headphone buttons (Media Session API) ──
+  const mediaActions = useRef({});
+  useEffect(() => {
+    mediaActions.current = {
+      play: () => { if (!isPlaying) togglePlayback(); },
+      pause: () => { if (isPlaying) togglePlayback(); },
+      next: skipForward,
+      previous: playPrevious,
+      seek: (to) => handleSeek({ target: { value: Math.max(0, Math.min(duration || 0, to)) } }),
+      position: () => currentTime,
+    };
+  });
+
+  useEffect(() => {
+    const ms = typeof navigator !== "undefined" ? navigator.mediaSession : undefined;
+    if (!ms) return;
+    if (!currentTrack) {
+      ms.metadata = null;
+      return;
+    }
+    const art = currentTrack.cover_url
+      || (currentTrack.video_id ? `https://i.ytimg.com/vi/${currentTrack.video_id}/mqdefault.jpg` : "");
+    try {
+      ms.metadata = new window.MediaMetadata({
+        title: currentTrack.track_name || "EchoMood",
+        artist: currentTrack.artist_name || "",
+        album: "EchoMood",
+        artwork: [
+          ...(art ? [{ src: art, sizes: "320x320" }] : []),
+          { src: "/pwa-512x512.png", sizes: "512x512", type: "image/png" },
+        ],
+      });
+    } catch { /* MediaMetadata unsupported */ }
+    const act = (name) => (details) => {
+      const a = mediaActions.current;
+      if (name === "seekto") a.seek(details.seekTime);
+      else if (name === "seekbackward") a.seek(a.position() - (details.seekOffset || 10));
+      else if (name === "seekforward") a.seek(a.position() + (details.seekOffset || 10));
+      else a[name]?.();
+    };
+    const handlers = { play: "play", pause: "pause", nexttrack: "next", previoustrack: "previous",
+      seekto: "seekto", seekbackward: "seekbackward", seekforward: "seekforward" };
+    for (const [action, name] of Object.entries(handlers)) {
+      // Party guests follow the host: no skipping or seeking from the lock screen either
+      const allowed = !isGuest || action === "play" || action === "pause";
+      try { ms.setActionHandler(action, allowed ? act(name) : null); } catch { /* action unsupported */ }
+    }
+  }, [currentTrack, isGuest]);
+
+  useEffect(() => {
+    const ms = typeof navigator !== "undefined" ? navigator.mediaSession : undefined;
+    if (!ms || !currentTrack) return;
+    ms.playbackState = isPlaying ? "playing" : "paused";
+  }, [isPlaying, currentTrack]);
+
+  // Keep the lock-screen progress bar in step (only when the numbers are valid)
+  const wholeSecond = Math.floor(currentTime);
+  useEffect(() => {
+    const ms = typeof navigator !== "undefined" ? navigator.mediaSession : undefined;
+    if (!ms?.setPositionState || !(duration > 0) || wholeSecond > duration) return;
+    try { ms.setPositionState({ duration, position: wholeSecond, playbackRate: 1 }); } catch { /* ignore */ }
+  }, [duration, wholeSecond]);
 
   // Tell the page how much room the player (bar + docked video + DJ note) takes at the
   // bottom, so content is never hidden behind it. Exposed as the --player-space CSS variable.
@@ -963,18 +1024,18 @@ export default function GlobalPlayer({
 
       {/* Full Screen Dismiss Button */}
       {isFullScreen && (
-        <button onClick={() => setIsFullScreen(false)} className="absolute top-6 left-6 text-white/50 hover:text-white p-2">
+        <button aria-label="Close full-screen player" onClick={() => setIsFullScreen(false)} className="absolute top-6 left-6 text-white/50 hover:text-white p-2">
           <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7"></path></svg>
         </button>
       )}
 
       {/* Lyrics Drawer (Only visible when not fullscreen, or overlaid in fullscreen) */}
       <div 
-        className={`absolute bottom-full left-0 right-0 bg-black/90 border-t border-white/10 transition-all duration-500 overflow-hidden ${ showLyrics && !isFullScreen ? "max-h-[60vh] opacity-100" : "max-h-0 opacity-0 border-t-transparent" }`}
+        className={`absolute bottom-full left-0 right-0 bg-zinc-950 border-t border-white/10 transition-all duration-500 overflow-hidden ${ showLyrics && !isFullScreen ? "max-h-[60vh] opacity-100" : "max-h-0 opacity-0 border-t-transparent" }`}
       >
         {showLyrics && !isFullScreen && currentTrack && (
           <div className="max-w-5xl mx-auto py-2 h-[60vh]">
-            <LiveLyrics track={currentTrack} currentTime={currentTime} onLineChange={handleLyricChange} />
+            <LiveLyrics track={currentTrack} currentTime={currentTime} onLineChange={handleLyricChange} onSeek={isGuest ? undefined : (t) => handleSeek({ target: { value: t } })} />
           </div>
         )}
       </div>
@@ -996,7 +1057,7 @@ export default function GlobalPlayer({
             {[60, 230, 910, 3600, 14000].map(freq => (
               <div key={freq} className="flex flex-col items-center gap-2">
                 <input 
-                  type="range" min="-12" max="12" value={eqBands[freq] || 0}
+                  type="range" aria-label={`Equalizer ${freq >= 1000 ? freq / 1000 + " kHz" : freq + " Hz"}`} min="-12" max="12" value={eqBands[freq] || 0}
                   onChange={(e) => setEqBands(prev => ({...prev, [freq]: Number(e.target.value)}))}
                   className="h-24 w-1 accent-gold-500 appearance-none bg-zinc-800 rounded-full vertical-range"
                   style={{ writingMode: 'vertical-lr', direction: 'rtl' }}
@@ -1087,7 +1148,7 @@ export default function GlobalPlayer({
             {/* Live Lyrics in Full Screen */}
             {showLyrics && currentTrack && (
               <div className="w-full h-[40vh] overflow-hidden mb-6 relative z-10 bg-black/20 rounded-2xl p-4 border border-white/5">
-                <LiveLyrics track={currentTrack} currentTime={currentTime} onLineChange={handleLyricChange} />
+                <LiveLyrics track={currentTrack} currentTime={currentTime} onLineChange={handleLyricChange} onSeek={isGuest ? undefined : (t) => handleSeek({ target: { value: t } })} />
               </div>
             )}
 
@@ -1112,7 +1173,7 @@ export default function GlobalPlayer({
             <div className="w-full flex items-center gap-3 mb-6">
               <span className="text-xs text-zinc-400 w-10 text-right">{formatTime(currentTime)}</span>
               <input
-                type="range"
+                type="range" aria-label="Song position" aria-valuetext={`${formatTime(currentTime)} of ${formatTime(duration)}`}
                 min={0}
                 max={duration || 0}
                 step={1}
@@ -1129,12 +1190,12 @@ export default function GlobalPlayer({
               <button
                 onClick={() => setIsShuffle(!isShuffle)}
                 className={`p-2 rounded-full transition-colors ${isShuffle ? "text-gold-400" : "text-zinc-500 hover:text-white"}`}
-                title="Shuffle"
+                title="Shuffle" aria-label="Shuffle"
               >
                 <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" /></svg>
               </button>
 
-              <button
+              <button aria-label="Previous song"
                 onClick={playPrevious}
                 disabled={isGuest || !canSkipBack}
                 className="p-2 text-zinc-400 hover:text-white disabled:opacity-30 transition-colors"
@@ -1154,7 +1215,7 @@ export default function GlobalPlayer({
                 )}
               </button>
 
-              <button
+              <button aria-label="Next song"
                 onClick={skipForward}
                 disabled={isGuest || !canSkipForward}
                 className="p-2 text-zinc-400 hover:text-white disabled:opacity-30 transition-colors"
@@ -1182,7 +1243,7 @@ export default function GlobalPlayer({
                 <button 
                   onClick={togglePlaylistMenu}
                   className="w-10 h-10 rounded-full border border-zinc-700 flex items-center justify-center text-zinc-400 hover:text-white hover:border-white transition-colors"
-                  title="Add to Playlist"
+                  title="Add to Playlist" aria-label="Add to Playlist"
                 >
                   +
                 </button>
@@ -1228,7 +1289,7 @@ export default function GlobalPlayer({
               <button
                 onClick={() => setShowEQ(!showEQ)}
                 className={`p-2 rounded-full transition-all ${ showEQ ? "bg-white text-black " : "text-zinc-400 hover:text-white hover:bg-white/10" }`}
-                title="Equalizer"
+                title="Equalizer" aria-label="Equalizer"
               >
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M4 22v-6M4 8V2M12 22v-9M12 5V2M20 22v-12M20 6V2M1 14h6M9 11h6M17 8h6" strokeLinecap="round" strokeLinejoin="round"/>
@@ -1327,7 +1388,7 @@ export default function GlobalPlayer({
                     <svg className="w-5 h-5 fill-current ml-0.5" viewBox="0 0 24 24"><path d="M8 5v14l11-7z" /></svg>
                   )}
                 </button>
-                <button
+                <button aria-label="Next song"
                   onClick={skipForward}
                   disabled={isGuest || !canSkipForward}
                   className="p-1 text-zinc-400 hover:text-white"
@@ -1375,12 +1436,12 @@ export default function GlobalPlayer({
                   <button
                     onClick={() => setIsShuffle(!isShuffle)}
                     className={`p-1 rounded-full transition-colors ${isShuffle ? "text-gold-400" : "text-zinc-500 hover:text-white"}`}
-                    title="Shuffle"
+                    title="Shuffle" aria-label="Shuffle"
                   >
                     <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" /></svg>
                   </button>
 
-                  <button
+                  <button aria-label="Previous song"
                     onClick={playPrevious}
                     disabled={isGuest || !canSkipBack}
                     className="p-1 text-zinc-400 hover:text-white disabled:opacity-30 transition-colors"
@@ -1400,7 +1461,7 @@ export default function GlobalPlayer({
                     )}
                   </button>
 
-                  <button
+                  <button aria-label="Next song"
                     onClick={skipForward}
                     disabled={isGuest || !canSkipForward}
                     className="p-1 text-zinc-400 hover:text-white disabled:opacity-30 transition-colors"
@@ -1425,7 +1486,7 @@ export default function GlobalPlayer({
                 <div className="w-full flex items-center gap-3">
                   <span className="text-[11px] text-zinc-500 w-8 text-right shrink-0">{formatTime(currentTime)}</span>
                   <input
-                    type="range"
+                    type="range" aria-label="Song position" aria-valuetext={`${formatTime(currentTime)} of ${formatTime(duration)}`}
                     min={0}
                     max={duration || 0}
                     step={1}
@@ -1445,7 +1506,7 @@ export default function GlobalPlayer({
                   <button 
                     onClick={() => setShowPlaylistMenu(!showPlaylistMenu)}
                     className="w-8 h-8 rounded-full border border-zinc-700 flex items-center justify-center text-zinc-400 hover:text-white hover:border-white transition-colors"
-                    title="Add to Playlist"
+                    title="Add to Playlist" aria-label="Add to Playlist"
                   >
                     +
                   </button>
@@ -1515,7 +1576,7 @@ export default function GlobalPlayer({
                 <div className="flex items-center gap-2 w-24">
                   <span className="text-[11px] text-zinc-500">{isMuted || volume === 0 ? "🔇" : "🔈"}</span>
                   <input
-                    type="range"
+                    type="range" aria-label="Volume"
                     min="0"
                     max="1"
                     step="0.01"
@@ -1544,7 +1605,7 @@ export default function GlobalPlayer({
         <div className="absolute bottom-24 right-4 md:right-8 w-80 max-w-[calc(100vw-2rem)] max-h-[60vh] overflow-y-auto bg-zinc-950/95 border border-white/10 rounded-2xl shadow-2xl p-4 z-50 animate-fade-in custom-scrollbar">
           <div className="flex items-center justify-between mb-4 pb-2 border-b border-white/10">
             <h3 className="text-white font-bold text-lg">Up Next</h3>
-            <button onClick={() => setShowQueue(false)} className="text-zinc-400 hover:text-white">✕</button>
+            <button aria-label="Close queue" onClick={() => setShowQueue(false)} className="text-zinc-400 hover:text-white">✕</button>
           </div>
           <div className="flex flex-col gap-2">
             {queue.map((track, idx) => {
@@ -1577,7 +1638,7 @@ export default function GlobalPlayer({
                   </div>
                   
                   {!isActive && removeFromQueue && (
-                    <button 
+                    <button aria-label="Remove from queue" 
                       onClick={(e) => { e.stopPropagation(); removeFromQueue(idx); }}
                       className="opacity-0 group-hover:opacity-100 p-2 text-zinc-500 hover:text-red-400 transition-all shrink-0"
                     >
@@ -1596,7 +1657,7 @@ export default function GlobalPlayer({
         <div className="absolute bottom-24 right-4 md:right-32 w-80 max-w-[calc(100vw-2rem)] bg-zinc-950/95 border border-white/10 rounded-2xl shadow-2xl p-6 z-50 animate-fade-in">
           <div className="flex items-center justify-between mb-6 pb-2 border-b border-white/10">
             <h3 className="text-white font-bold text-lg">Equalizer</h3>
-            <button onClick={() => setShowEQ(false)} className="text-zinc-400 hover:text-white">✕</button>
+            <button aria-label="Close equalizer" onClick={() => setShowEQ(false)} className="text-zinc-400 hover:text-white">✕</button>
           </div>
           
           <div className="flex justify-between mb-8 gap-2">
@@ -1612,7 +1673,7 @@ export default function GlobalPlayer({
                 <div className="relative h-full flex items-center w-6">
                   <div className="absolute inset-0 w-1 bg-white/5 mx-auto rounded-full"></div>
                   <input
-                    type="range"
+                    type="range" aria-label={`Equalizer ${freq >= 1000 ? freq / 1000 + " kHz" : freq + " Hz"}`}
                     min="-12"
                     max="12"
                     step="0.5"

@@ -297,7 +297,7 @@ export default function Library({ currentUser, onPlayTrack, enabled = true }) {
                     setIsEditingName(true);
                   }}
                   className="opacity-100 md:opacity-0 group-hover/title:opacity-100 text-zinc-400 hover:text-white p-2 mb-4 transition-opacity text-xl flex-shrink-0"
-                  title="Rename playlist"
+                  title="Rename playlist" aria-label="Rename playlist"
                 >
                   ✏️
                 </button>
@@ -311,7 +311,7 @@ export default function Library({ currentUser, onPlayTrack, enabled = true }) {
 
         {tracks.length > 0 && (
           <div className="mb-10 flex flex-wrap gap-4 items-center justify-center md:justify-start">
-            <button 
+            <button aria-label="Play playlist" 
               onClick={() => onPlayTrack(tracks[0], tracks)}
               className="w-14 h-14 flex-shrink-0 flex items-center justify-center rounded-full bg-gold-500 text-black hover:bg-gold-400 hover:scale-105 transition"
             >
@@ -509,7 +509,7 @@ export default function Library({ currentUser, onPlayTrack, enabled = true }) {
                           <h3 className="text-sm sm:text-lg font-semibold text-white mb-1 truncate">{pl.name}</h3>
                           <p className="text-xs sm:text-sm text-zinc-400">{pl.tracks.length} tracks</p>
                         </div>
-                        <button 
+                        <button aria-label="Play playlist" 
                           onClick={(e) => {
                             e.stopPropagation();
                             if (pl.tracks.length > 0) onPlayTrack(pl.tracks[0], pl.tracks);

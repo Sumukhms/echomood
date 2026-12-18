@@ -29,7 +29,7 @@ export default function VaultUpload({ username }) {
 
     try {
       const res = await axios.post("http://localhost:5000/api/vault/upload", formData, {
-        headers: { "Content-Type": "multipart/form-data" },
+        headers: { "Content-Type": "multipart/form-data" }, timeout: 0, // analysis/upload can take longer than the default
       });
       setDetectedMoods(res.data.detected_moods || []);
       setStatus("success");

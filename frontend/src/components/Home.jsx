@@ -2,9 +2,11 @@ import { homeGet } from "../api";
 import { useDailyMix } from "./useMusic";
 import ListeningRoom, { DailyArtwork } from "./ListeningRoom";
 import MoodJourney from "./MoodJourney";
-import { useEffect, useState, useMemo, useCallback } from "react";
+import { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import axios from "axios";
 import MoodBar from "./MoodBar";
+import { suggestForNow } from "../routines";
+import { shareMoodCard } from "../shareCard";
 import TrackRow from "./TrackRow";
 import useFavorites from "../hooks/useFavorites";
 import { MOODS, getVibeGradient } from "./moods";
@@ -92,6 +94,16 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
     fetchVibeHistory();
   }, [fetchVibeHistory]);
 
+  // Retry after a failure: automatically when the connection returns, or via the button
+  const [retryKey, setRetryKey] = useState(0);
+  const failedRef = useRef(false);
+  useEffect(() => { failedRef.current = !!error; }, [error]);
+  useEffect(() => {
+    const onReconnect = () => { if (failedRef.current) setRetryKey((k) => k + 1); };
+    window.addEventListener("echomood:reconnected", onReconnect);
+    return () => window.removeEventListener("echomood:reconnected", onReconnect);
+  }, []);
+
   useEffect(() => {
     const controller = new AbortController();
     const load = async (preview, retry = true) => {
@@ -107,9 +119,10 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
     const fetchLibrary = async () => {
       let displayed = false;
       try {
-        setIsLoading(!initialFeed);
+        const reuse = retryKey === 0 && initialFeed; // songs that arrived with the profile
+        setIsLoading(!reuse);
         setError("");
-        const data = initialFeed || (await load(true)).data;
+        const data = reuse || (await load(true)).data;
         if (controller.signal.aborted) return;
         setLibraryData(unpackFeed(data));
         if (data.partial) {
@@ -123,7 +136,9 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
         }
       } catch {
         if (!controller.signal.aborted && !displayed) {
-          setError("Couldn't load your home feed. Is the server running?");
+          setError(navigator.onLine === false
+            ? "You're offline. Your home feed will load when you're back online."
+            : "Couldn't load your home feed. The server may be waking up.");
         }
       } finally {
         if (!controller.signal.aborted) setIsLoading(false);
@@ -131,7 +146,7 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
     };
     fetchLibrary();
     return () => controller.abort();
-  }, [username, userProfile, initialFeed]);
+  }, [username, userProfile, initialFeed, retryKey]);
 
   const vibeStats = useMemo(() => {
     if (vibeHistory.length === 0) return null;
@@ -147,6 +162,11 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
       total,
     };
   }, [vibeHistory]);
+
+  // "Around this time you usually feel …", learned from this user's own check-ins
+  const [suggestionNow] = useState(() => new Date());
+  const routine = useMemo(() => suggestForNow(vibeHistory, suggestionNow), [vibeHistory, suggestionNow]);
+  const routineMood = routine ? MOODS.find((m) => m.id === routine.mood) : null;
 
   // The AI result plays immediately as an endless mix; the card below lets you view or save it.
   const handleMoodResult = (mood, tracks, explanation) => {
@@ -271,7 +291,7 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
           <button
             onClick={(e) => { e.stopPropagation(); onPlayTrack(tracks[0], tracks); }}
             className="absolute bottom-2 right-2 w-10 h-10 rounded-full bg-gold-500 text-black flex items-center justify-center shadow-xl sm:opacity-0 sm:translate-y-2 group-hover:opacity-100 group-hover:translate-y-0 transition-all hover:scale-105"
-            title={`Play ${name}`}
+            title={`Play ${name}`} aria-label={`Play ${name}`}
           >
             <span className="ml-0.5">▶</span>
           </button>
@@ -314,7 +334,7 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
           <button
             onClick={() => onPlayTrack(tracks[0], tracks, isAi ? { isEndless: true, seedMood: activePlaylist.mood } : {})}
             className="w-14 h-14 flex items-center justify-center rounded-full bg-gold-500 text-black hover:bg-gold-400 hover:scale-105 transition shadow-lg"
-            title={isAi ? "Play (keeps going with similar songs)" : "Play"}
+            title={isAi ? "Play (keeps going with similar songs)" : "Play"} aria-label={isAi ? "Play (keeps going with similar songs)" : "Play"}
           >
             <span className="text-xl ml-1">▶</span>
           </button>
@@ -329,7 +349,7 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
               {savingName === name ? "Saving…" : "Save to Library"}
             </button>
           )}
-          <button onClick={() => sharePlaylist(activePlaylist)} className="btn-icon" title="Share">
+          <button onClick={() => (activePlaylist.isAi ? shareMoodCard(activePlaylist) : sharePlaylist(activePlaylist))} className="btn-icon" title={activePlaylist.isAi ? "Share a picture card of this mix" : "Share"} aria-label="Share">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M16 6l-4-4-4 4M12 2v13" /></svg>
           </button>
         </div>
@@ -350,6 +370,24 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
         </h1>
         <p className="text-sm text-zinc-400 mb-5">What would you like to hear? Give your DJ a mood, a language or a plan.</p>
         <MoodBar userProfile={userProfile} username={username} onResult={handleMoodResult} />
+
+        {routine && routineMood && !nowMood && (
+          <div className="mt-4 card flex flex-wrap items-center gap-3 px-4 py-3 animate-fade-in" role="note">
+            <span className="text-2xl" aria-hidden>{routineMood.emoji}</span>
+            <p className="flex-1 min-w-[12rem] text-sm text-zinc-300">
+              {routine.dayKind ? `On ${routine.dayKind} in the ${routine.part}` : `In the ${routine.part}`}
+              {" "}you usually feel <strong className="text-white">{routineMood.label.toLowerCase()}</strong>
+              <span className="meta"> ({routine.count} of your last {routine.total} check-ins then)</span>
+            </p>
+            <button
+              onClick={() => onStartMoodRadio?.(routine.mood)}
+              disabled={!!radioLoadingMood}
+              className="btn-primary px-4 py-2"
+            >
+              {radioLoadingMood === routine.mood ? "Starting…" : `Play ${routineMood.label.toLowerCase()}`}
+            </button>
+          </div>
+        )}
 
         <div className="flex flex-wrap gap-2 mt-4 pb-1">
           {MOODS.map(({ id, label, emoji }) => (
@@ -443,6 +481,13 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
                   {savingName === aiMix.name ? "Saving…" : "Save"}
                 </button>
               )}
+              <button
+                onClick={() => shareMoodCard(aiMix)}
+                className="btn border border-white/40 text-white px-4 py-2 hover:border-white hover:bg-white/10"
+                title="Share a picture card of this mix"
+              >
+                Share card
+              </button>
             </div>
           </div>
         </section>
@@ -467,6 +512,7 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
       {!isLoading && error && (
         <div className="p-8 text-center rounded-2xl border border-red-400/30 bg-red-500/10">
           <p className="text-red-200">{error}</p>
+          <button onClick={() => setRetryKey((k) => k + 1)} className="btn-secondary mt-4">Try again</button>
         </div>
       )}
 

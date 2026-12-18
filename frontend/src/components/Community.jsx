@@ -125,7 +125,7 @@ export default function Community({ username, onPlayTrack }) {
         </div>
 
         <div className="mb-10 flex gap-3 sm:gap-4 items-center justify-center md:justify-start flex-wrap">
-          <button 
+          <button aria-label="Play" 
             onClick={() => onPlayTrack(tracks[0], tracks)}
             className="w-14 h-14 sm:w-16 sm:h-16 flex items-center justify-center rounded-full bg-gold-500 text-black hover:scale-105 transition-all shrink-0"
           >

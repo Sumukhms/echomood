@@ -77,7 +77,7 @@ export default function SearchBar({ onSearchResults, onClear, retryKey = 0 }) {
             <button
               onClick={handleClear}
               className="absolute right-4 text-zinc-400 hover:text-white transition"
-              title="Clear search"
+              title="Clear search" aria-label="Clear search"
             >
               ✕
             </button>

@@ -160,6 +160,9 @@ export default function Profile({ username, userProfile, onProfileUpdate, onLogo
             )}
           </div>
           <button
+            role="switch"
+            aria-checked={isPublic}
+            aria-label="Make my profile public"
             onClick={() => setIsPublic(!isPublic)}
             className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none ${isPublic ? 'bg-gold-500' : 'bg-zinc-700'}`}
           >

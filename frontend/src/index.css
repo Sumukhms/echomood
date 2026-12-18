@@ -47,9 +47,9 @@ body {
   .page-title { @apply text-3xl font-bold tracking-tight text-white; }
   .page-subtitle { @apply mt-1 text-sm text-zinc-400; }
   .section-title { @apply text-xl font-bold text-white; }
-  .eyebrow { @apply text-[11px] font-semibold uppercase tracking-wider text-zinc-500; }
+  .eyebrow { @apply text-[11px] font-semibold uppercase tracking-wider text-zinc-400; }
   .label { @apply text-sm font-medium text-zinc-300; }
-  .meta { @apply text-xs text-zinc-500; }
+  .meta { @apply text-xs text-zinc-400; }
 }
 /* Scroll utilities used by horizontal rows and in-panel lists */
 .hide-scrollbar {
@@ -62,4 +62,28 @@ body {
 .custom-scrollbar {
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.15) transparent;
+}
+
+/* ── Accessibility ───────────────────────────────────────────────────────── */
+/* A clear focus ring for keyboard users (mouse clicks don't show it) */
+:focus-visible {
+  outline: 2px solid #E2C35A;
+  outline-offset: 2px;
+}
+/* "Skip to content": hidden until focused with the keyboard */
+.skip-link {
+  position: fixed; left: 12px; top: -48px; z-index: 100;
+  padding: 8px 14px; border-radius: 9999px;
+  background: #D4AF37; color: #000; font-weight: 600; font-size: 14px;
+  transition: top 0.15s;
+}
+.skip-link:focus { top: 12px; }
+/* Respect the system "reduce motion" setting */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

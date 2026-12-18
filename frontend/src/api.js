@@ -45,6 +45,10 @@ export async function homeGet(path, signal) {
   return axios.get(apiBaseUrl + "/api" + path, { signal });
 }
 
+// On patchy mobile data a stalled request would otherwise spin forever. Uploads and
+// mood analysis pass { timeout: 0 } because they can legitimately take longer.
+axios.defaults.timeout = 60000;
+
 axios.interceptors.request.use((config) => {
   const url = new URL(config.url, config.baseURL || apiBaseUrl);
   if (!url.pathname.startsWith("/api/")) return config;

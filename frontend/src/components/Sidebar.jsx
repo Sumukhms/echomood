@@ -9,11 +9,10 @@ export default function Sidebar({ username, activeTab, onNavigate, onSelectPlayl
   const [activeId, setActiveId] = useState(null);
   const [newName, setNewName] = useState("");
   const [isCreating, setIsCreating] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(Boolean(username));
 
   const fetchPlaylists = useCallback(async () => {
     try {
-      setIsLoading(true);
       const res = await axios.get(
         `http://localhost:5000/api/playlists/all?username=${username}`
       );
@@ -26,6 +25,8 @@ export default function Sidebar({ username, activeTab, onNavigate, onSelectPlayl
   }, [username]);
 
   useEffect(() => {
+    // State is only set after the network reply (no cascading render); same pattern as useFavorites
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (username) fetchPlaylists();
     window.addEventListener('libraryUpdate', fetchPlaylists);
     return () => window.removeEventListener('libraryUpdate', fetchPlaylists);
@@ -65,6 +66,7 @@ export default function Sidebar({ username, activeTab, onNavigate, onSelectPlayl
         {NAV_ITEMS.map(({ id, label, icon }) => (
           <button
             key={id}
+            aria-current={activeTab === id ? "page" : undefined}
             onClick={() => onNavigate?.(id)}
             className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
               activeTab === id ? "bg-white/10 text-white" : "text-zinc-400 hover:text-white hover:bg-white/5"

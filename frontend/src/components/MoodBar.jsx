@@ -107,7 +107,7 @@ export default function MoodBar({ userProfile, username, onResult }) {
         if (username) form.append("username", username);
         try {
           const res = await axios.post("http://localhost:5000/api/analyze/voice", form, {
-            headers: { "Content-Type": "multipart/form-data" },
+            headers: { "Content-Type": "multipart/form-data" }, timeout: 0, // analysis/upload can take longer than the default
           });
           finish(res.data, "voice");
         } catch (err) {
@@ -144,7 +144,7 @@ export default function MoodBar({ userProfile, username, onResult }) {
     if (username) form.append("username", username);
     try {
       const res = await axios.post("http://localhost:5000/api/analyze/face", form, {
-        headers: { "Content-Type": "multipart/form-data" },
+        headers: { "Content-Type": "multipart/form-data" }, timeout: 0, // analysis/upload can take longer than the default
       });
       finish(res.data, "camera");
     } catch (err) {
@@ -211,7 +211,7 @@ export default function MoodBar({ userProfile, username, onResult }) {
               onClick={toggleRecording}
               disabled={busy || cameraOn}
               className={`${iconBtn} ${isRecording ? "bg-red-500 text-white animate-pulse" : "bg-white/10 text-white hover:bg-white/20"}`}
-              title={isRecording ? "Stop and play" : "Tell the DJ with your voice"}
+              title={isRecording ? "Stop and play" : "Tell the DJ with your voice"} aria-label={isRecording ? "Stop and play" : "Tell the DJ with your voice"}
             >
               <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10a7 7 0 0 0 14 0M12 17v5" /></svg>
             </button>
@@ -220,7 +220,7 @@ export default function MoodBar({ userProfile, username, onResult }) {
               onClick={toggleCamera}
               disabled={busy || isRecording}
               className={`${iconBtn} ${cameraOn ? "bg-gold-500 text-black" : "bg-white/10 text-white hover:bg-white/20"}`}
-              title={cameraOn ? "Cancel" : "Let the DJ read your expression"}
+              title={cameraOn ? "Cancel" : "Let the DJ read your expression"} aria-label={cameraOn ? "Cancel" : "Let the DJ read your expression"}
             >
               <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" /><circle cx="12" cy="13" r="4" /></svg>
             </button>
