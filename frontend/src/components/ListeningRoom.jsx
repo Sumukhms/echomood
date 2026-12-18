@@ -102,7 +102,7 @@ export default function ListeningRoom({ username, onPlayTrack, currentTrack, isL
         <div className="room-title"><h2 className="section-title">New releases</h2>
           {page.type === "home" && <button onClick={() => open({ type: "releases" })}>View all →</button>}
         </div>
-        <p className="text-sm text-zinc-400 mb-4">Latest albums on India’s charts, sorted by release date</p>
+        {page.type === "releases" && <p className="text-sm text-zinc-400 mb-4">Latest albums on India’s charts, sorted by release date</p>}
         <AlbumGrid albums={albums} open={open} compact={page.type === "home"} />
       </>}
       {page.type === "artists" && <>

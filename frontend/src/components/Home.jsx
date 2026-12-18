@@ -12,7 +12,7 @@ import useFavorites from "../hooks/useFavorites";
 import { MOODS, getVibeGradient } from "./moods";
 import { toast, shareOrCopy } from "../toast";
 
-const DISCOVER_PAGE = 20;
+const DISCOVER_PAGE = 8;
 
 const generateMixName = (mood) => {
   const m = mood?.toLowerCase() || "";
@@ -35,14 +35,6 @@ const greetingFor = (date) => {
   if (h < 12) return "Good morning";
   if (h < 18) return "Good afternoon";
   return "Good evening";
-};
-
-const VIBE_ADVICE = {
-  happy: "You're radiating positive energy. Keep the momentum with upbeat pop and house.",
-  sad: "You've been in a reflective mood lately. Warm acoustic and lo-fi might help.",
-  calm: "You're in a peaceful flow. Ambient and acoustic keep you centred.",
-  energetic: "High-octane energy. High-BPM dance and electronic will match it.",
-  focused: "Deep focus zone. Instrumental and synthwave keep distractions away.",
 };
 
 const TUNE_OPTIONS = [
@@ -75,6 +67,7 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
   const [aiMix, setAiMix] = useState(null);
   const [savingName, setSavingName] = useState(null);
   const [vibeHistory, setVibeHistory] = useState([]);
+  const [showJourney, setShowJourney] = useState(false);
   const [discoverCount, setDiscoverCount] = useState(DISCOVER_PAGE);
   const [greeting] = useState(() => greetingFor(new Date()));
   const { isLiked, toggleLike } = useFavorites(username);
@@ -147,21 +140,6 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
     fetchLibrary();
     return () => controller.abort();
   }, [username, userProfile, initialFeed, retryKey]);
-
-  const vibeStats = useMemo(() => {
-    if (vibeHistory.length === 0) return null;
-    const counts = {};
-    vibeHistory.forEach((h) => { if (h.mood) counts[h.mood] = (counts[h.mood] || 0) + 1; });
-    const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]);
-    if (sorted.length === 0) return null;
-    const total = sorted.reduce((s, [, c]) => s + c, 0);
-    return {
-      dominantMood: sorted[0][0],
-      breakdown: sorted.slice(0, 4).map(([mood, count]) => ({ mood, percentage: Math.round((count / total) * 100) })),
-      advice: VIBE_ADVICE[sorted[0][0]] || "Your vibes are balanced. Keep exploring new soundscapes.",
-      total,
-    };
-  }, [vibeHistory]);
 
   // "Around this time you usually feel …", learned from this user's own check-ins
   const [suggestionNow] = useState(() => new Date());
@@ -368,40 +346,29 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
         <h1 className="page-title sm:text-4xl mb-1">
           {greeting}{username ? `, ${username}` : ""}
         </h1>
-        <p className="text-sm text-zinc-400 mb-5">What would you like to hear? Give your DJ a mood, a language or a plan.</p>
+        <div className="mb-4" />
         <MoodBar userProfile={userProfile} username={username} onResult={handleMoodResult} />
 
-        {routine && routineMood && !nowMood && (
-          <div className="mt-4 card flex flex-wrap items-center gap-3 px-4 py-3 animate-fade-in" role="note">
-            <span className="text-2xl" aria-hidden>{routineMood.emoji}</span>
-            <p className="flex-1 min-w-[12rem] text-sm text-zinc-300">
-              {routine.dayKind ? `On ${routine.dayKind} in the ${routine.part}` : `In the ${routine.part}`}
-              {" "}you usually feel <strong className="text-white">{routineMood.label.toLowerCase()}</strong>
-              <span className="meta"> ({routine.count} of your last {routine.total} check-ins then)</span>
-            </p>
-            <button
-              onClick={() => onStartMoodRadio?.(routine.mood)}
-              disabled={!!radioLoadingMood}
-              className="btn-primary px-4 py-2"
-            >
-              {radioLoadingMood === routine.mood ? "Starting…" : `Play ${routineMood.label.toLowerCase()}`}
-            </button>
-          </div>
-        )}
-
-        <div className="flex flex-wrap gap-2 mt-4 pb-1">
-          {MOODS.map(({ id, label, emoji }) => (
-            <button
-              key={id}
-              onClick={() => onStartMoodRadio?.(id)}
-              disabled={!!radioLoadingMood}
-              className={`chip shrink-0 disabled:cursor-wait ${radioLoadingMood === id ? "chip-active" : ""}`}
-              title={`Play endless ${label.toLowerCase()} radio`}
-            >
-              <span>{emoji}</span>
-              {radioLoadingMood === id ? "Starting…" : label}
-            </button>
-          ))}
+        {/* One swipeable row of moods; the user's usual mood for this time comes first */}
+        <div className="flex gap-2 mt-4 pb-1 overflow-x-auto hide-scrollbar -mx-1 px-1">
+          {(routineMood && !nowMood ? [routineMood, ...MOODS.filter((m) => m.id !== routineMood.id)] : MOODS).map(({ id, label, emoji }) => {
+            const usual = routineMood && !nowMood && id === routineMood.id;
+            return (
+              <button
+                key={id}
+                onClick={() => onStartMoodRadio?.(id)}
+                disabled={!!radioLoadingMood}
+                className={`chip shrink-0 disabled:cursor-wait ${radioLoadingMood === id ? "chip-active" : ""} ${usual ? "border-gold-500/60" : ""}`}
+                title={usual
+                  ? `${routine.dayKind ? `On ${routine.dayKind} in the ${routine.part}` : `In the ${routine.part}`} you usually feel ${label.toLowerCase()} (${routine.count} of ${routine.total} check-ins)`
+                  : `Play endless ${label.toLowerCase()} radio`}
+              >
+                <span>{emoji}</span>
+                {radioLoadingMood === id ? "Starting…" : label}
+                {usual && radioLoadingMood !== id && <span className="text-[11px] text-gold-400">· usual</span>}
+              </button>
+            );
+          })}
         </div>
 
         {/* Tune what's playing: nudges the current mix instead of a separate DJ page */}
@@ -496,7 +463,19 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
       <ListeningRoom key={artistRequest?.key || "explore"} artistRequest={artistRequest} mix={mix}
         username={username} currentTrack={currentTrack} onPlayTrack={onPlayTrack} isLiked={isLiked} toggleLike={toggleLike} />
 
-      <MoodJourney onPlayTrack={onPlayTrack} currentTrack={currentTrack} />
+      {showJourney ? (
+        <MoodJourney onPlayTrack={onPlayTrack} currentTrack={currentTrack} />
+      ) : (
+        <button
+          onClick={() => setShowJourney(true)}
+          className="card w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-surface-2 transition-colors"
+          aria-expanded="false"
+        >
+          <span className="text-xl" aria-hidden>🧭</span>
+          <span className="flex-1 text-sm"><strong className="text-white">Mood Journey</strong><span className="text-zinc-400"> · from how you feel to how you want to feel</span></span>
+          <span className="text-zinc-400" aria-hidden>›</span>
+        </button>
+      )}
 
       {isLoading && (
         <div className="animate-pulse grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
@@ -516,46 +495,19 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
         </div>
       )}
 
-      {/* Your vibe lately — built from the moods the AI has detected for you */}
-      {vibeStats && (
-        <section className="card-pad flex flex-col md:flex-row gap-6 md:items-center">
-          <div className="flex items-center gap-4 md:w-1/3">
-            <div className="w-16 h-16 rounded-xl shrink-0 shadow-lg" style={{ background: getVibeGradient(vibeStats.dominantMood) }} />
-            <div className="min-w-0">
-              <p className="eyebrow">Your vibe lately</p>
-              <p className="text-2xl font-bold text-white capitalize">{vibeStats.dominantMood}</p>
-              <p className="text-xs text-zinc-500">from your last {vibeStats.total} mood checks</p>
-            </div>
-          </div>
-          <div className="flex-1 space-y-2">
-            {vibeStats.breakdown.map(({ mood, percentage }) => (
-              <div key={mood} className="flex items-center gap-3 text-xs">
-                <span className="w-20 capitalize text-zinc-300">{mood}</span>
-                <div className="flex-1 h-1.5 rounded-full bg-white/10 overflow-hidden">
-                  <div className="h-full rounded-full" style={{ width: `${percentage}%`, background: getVibeGradient(mood) }} />
-                </div>
-                <span className="w-9 text-right text-zinc-500">{percentage}%</span>
-              </div>
-            ))}
-            <p className="text-xs text-zinc-400 pt-1">{vibeStats.advice}</p>
-          </div>
-          <button
-            onClick={() => onStartMoodRadio?.(vibeStats.dominantMood)}
-            disabled={!!radioLoadingMood}
-            className="btn-primary shrink-0"
-          >
-            {radioLoadingMood === vibeStats.dominantMood ? "Starting…" : "▶ Play my vibe radio"}
-          </button>
-        </section>
-      )}
 
       {!isLoading && !error && (
         <>
-          {featuredMixes.length > 0 && (
+          {featuredMixes.length + regularShelves.length > 0 && (
             <section>
-              <h2 className={sectionTitle}>Made For You</h2>
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1 sm:gap-2 -mx-2.5">
-                {featuredMixes.map(([name, tracks]) => renderMixCard(name, tracks))}
+              <h2 className={sectionTitle}>Mixes for you</h2>
+              <div className="flex overflow-x-auto gap-1 pb-2 hide-scrollbar snap-x -mx-2.5">
+                {featuredMixes.map(([name, tracks]) => (
+                  <div key={name} className="w-36 sm:w-44 shrink-0 snap-start">{renderMixCard(name, tracks)}</div>
+                ))}
+                {regularShelves.map(([name, tracks]) => (
+                  <div key={name} className="w-36 sm:w-44 shrink-0 snap-start">{renderMixCard(name, tracks, "Category")}</div>
+                ))}
               </div>
             </section>
           )}
@@ -582,7 +534,6 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
                         )}
                       </div>
                       <p className="text-sm font-semibold text-white text-center truncate w-full">{track.artist_name}</p>
-                      <p className="text-xs text-zinc-500 -mt-1.5">Artist</p>
                     </div>
                   );
                 })}
@@ -590,14 +541,6 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
             </section>
           )}
 
-          {regularShelves.length > 0 && (
-            <section>
-              <h2 className={sectionTitle}>Browse Categories</h2>
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1 sm:gap-2 -mx-2.5">
-                {regularShelves.map(([name, tracks]) => renderMixCard(name, tracks, "Category"))}
-              </div>
-            </section>
-          )}
 
           {discover.length > 0 && (
             <section>
