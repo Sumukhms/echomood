@@ -42,8 +42,12 @@ const bundle = await build({
         await wait(1500);
         if(n!==0 || !document.body.textContent.includes("Playback stopped")) throw Error("guest advanced");
         show(false);
-        await wait(7800);
-        if(n!==5 || !document.body.textContent.includes("Playback stopped")) throw Error("skip count "+n);
+        // Wait for the outcome instead of a fixed time (CI machines vary), then make
+        // sure skipping really stops at five.
+        const stopped=()=>n===5 && document.body.textContent.includes("Playback stopped");
+        for(let t=0; t<12000 && !stopped(); t+=200) await wait(200);
+        await wait(1500);
+        if(!stopped()) throw Error("skip count "+n);
         root.render(<ListeningRoom isLiked={()=>false}/>);
         await wait(300);
         Array.from(document.querySelectorAll("button")).find(b=>b.textContent==="History").click();
@@ -83,7 +87,7 @@ await writeFile(join(dir,"test.js"),bundle[0].output[0].code);
 await writeFile(html,'<title>pending</title><div id="app"></div><script>window.onerror=m=>document.title=m</script><script src="test.js"></script>');
 const {stdout}=await promisify(execFile)(process.env.CHROME_BIN || "C:/Program Files/Google/Chrome/Application/chrome.exe",
   ["--headless","--no-first-run","--disable-background-networking","--user-data-dir="+join(dir,"profile"),
-   "--virtual-time-budget=15000","--dump-dom",pathToFileURL(html).href],{timeout:50000,windowsHide:true});
+   "--virtual-time-budget=30000","--dump-dom",pathToFileURL(html).href],{timeout:50000,windowsHide:true});
 const result=stdout.match(/<title>(.*?)<\/title>/)?.[1];
 console.log(result);
 if(result!=="PASS") process.exitCode=1;
