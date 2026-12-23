@@ -142,7 +142,7 @@ export default function VaultUpload({ username }) {
               AI acoustic tags added: <span className="text-gold-400 font-semibold">{detectedMoods.join(", ")}</span>
             </p>
           ) : (
-            <p className="text-zinc-500">Acoustic analysis complete.</p>
+            <p className="text-zinc-400">Acoustic analysis complete.</p>
           )}
         </div>
       )}

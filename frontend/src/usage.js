@@ -30,6 +30,22 @@ export function report(kind, fields = {}) {
   } catch { /* Reporting must never interrupt playback. */ }
 }
 
+// Signed-out visitors: only adds one to today's total, with nothing about who it was
+export function countVisit(kind) {
+  try {
+    if (!sharing() || sessionStorage.getItem("echo_counted_" + kind)) return;
+    sessionStorage.setItem("echo_counted_" + kind, "1");
+    axios.post(apiBaseUrl + "/api/usage/visit", {kind}, {timeout:8000}).catch(() => {});
+  } catch { /* storage blocked */ }
+}
+
+const djVoiceKey = (username) => "echomood_dj_voice_" + username;
+export const djVoiceOn = (username) => localStorage.getItem(djVoiceKey(username)) !== "off";
+export function setDjVoice(username, on) {
+  localStorage.setItem(djVoiceKey(username), on ? "on" : "off");
+  if (!on) window.speechSynthesis?.cancel();
+}
+
 export function monitor() {
   window.addEventListener("error", () => report("browser"));
   window.addEventListener("unhandledrejection", () => report("promise"));

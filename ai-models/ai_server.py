@@ -4,12 +4,14 @@ import youtube_import
 from party import party_pages
 from listening import listening_pages
 from music_pages import pages
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import mimetypes
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
 from gridfs.errors import GridFSError
+import pymongo
+from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 from werkzeug.utils import secure_filename
 import os
@@ -30,7 +32,8 @@ from playback_catalog import PlaybackCatalog, QuotaExhausted
 from database import MongoManager
 from music_recommender import RegionalMusicRecommender
 from voice_analyzer import VoiceEmotionAnalyzer
-from operations import is_admin, operations
+from operations import is_admin, operations, tally
+from support import MESSAGE as SUPPORT_MESSAGE
 
 app = Flask(__name__)
 app.wsgi_app = ProxyFix(
@@ -112,8 +115,14 @@ def upload_too_large(_error):
     return jsonify(success=False, message="That file is too large.", error="That file is too large."), 413
 
 
-def undetected(message):
+def offer_support():
+    """A helpline instead of songs. Nothing is saved or counted."""
+    return jsonify(status="success", detected_mood=None, support=True, message=SUPPORT_MESSAGE, tracks=[])
+
+
+def undetected(message, source):
     """No guess is shown, played or saved to the Journal when a mood can't be read."""
+    tally(db_manager.db, f"read.{source}.unclear")
     return jsonify(status="success", detected_mood=None, undetected=True, message=message, tracks=[])
 
 
@@ -140,7 +149,29 @@ def _parse_languages(form):
 
 @app.route("/api/health", methods=["GET"])
 def health_check():
+    """Checks the database too, at most every 30 seconds however often this is called."""
+    with HEALTH_LOCK:
+        if time.monotonic() >= HEALTH["until"]:
+            HEALTH.update(ok=database_answers(), until=time.monotonic() + 30)
+        ok = HEALTH["ok"]
+    if not ok:
+        return jsonify(status="error", message="The database is not answering."), 503
     return jsonify({"status": "success", "message": "The VIP Lounge is open."})
+
+
+HEALTH = {"ok": True, "until": 0}
+HEALTH_LOCK = Lock()
+
+
+def database_answers():
+    if not isinstance(db_manager.client, MongoClient):
+        return True  # local development database
+    try:
+        with pymongo.timeout(5):
+            db_manager.client.admin.command("ping")
+        return True
+    except PyMongoError:
+        return False
 
 
 # ── auth ──────────────────────────────────────────────────────────────────────
@@ -335,9 +366,12 @@ def analyze_voice():
 
     username = g.username
 
+    if detected_mood == "support":
+        return offer_support()
     if detected_mood is None:
-        return undetected("We couldn't tell how you feel from that. Pick a mood below, or try again.")
+        return undetected("We couldn't tell how you feel from that. Pick a mood below, or try again.", "voice")
     if detected_mood != "blocked":
+        tally(db_manager.db, "read.voice.ok")
         db_manager.log_mood_history(username, detected_mood, "voice")
 
     if detected_mood == "blocked":
@@ -364,8 +398,10 @@ def analyze_text():
     username = g.username
 
     detected_mood = voice_analyzer.analyze_text(text)
+    if detected_mood == "support":
+        return offer_support()
     if detected_mood is None:
-        return undetected("We couldn't tell the mood from that. Pick one below, or say it another way.")
+        return undetected("We couldn't tell the mood from that. Pick one below, or say it another way.", "text")
     if username and detected_mood != "blocked":
         db_manager.log_mood_history(username, detected_mood, "text")
 
@@ -411,7 +447,8 @@ def analyze_face():
 
     result = analyse(lambda: get_face_analyzer().analyze_frame(frame))
     if not result.get("success"):
-        return undetected("We couldn't read your expression. Pick a mood below, or try again in better light.")
+        return undetected("We couldn't read your expression. Pick a mood below, or try again in better light.", "face")
+    tally(db_manager.db, "read.face.ok")
     detected_mood = result["mood"]
 
     db_manager.log_mood_history(username, detected_mood, "face")
@@ -1249,12 +1286,23 @@ def update_playlist_name():
     return jsonify({"success": True, "message": "Playlist name updated"})
 
 
+def log_tapped_mood(username, mood):
+    """A tapped mood button is a check-in too, but tapping it again soon after isn't another."""
+    latest = next(iter(db_manager.get_mood_history(username, limit=1)), None)
+    if latest and latest["mood"] == mood and latest["timestamp"]:
+        if datetime.utcnow() - datetime.fromisoformat(latest["timestamp"]) < timedelta(minutes=30):
+            return
+    db_manager.log_mood_history(username, mood, "tap")
+
+
 @app.route("/api/radio/next", methods=["POST"])
 def next_radio_tracks():
     payload = request.get_json(silent=True) or {}
     username = g.username
     seed_mood = (payload.get("seed_mood") or "calm").strip()
     seed_source = (payload.get("seed_source") or "").strip()
+    if payload.get("check_in") is True and seed_mood in POINTS:
+        log_tapped_mood(username, seed_mood)
     
     user_languages = ["English", "Hindi"]
     skipped_tracks = []

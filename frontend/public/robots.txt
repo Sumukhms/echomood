@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://echomood-app.vercel.app/sitemap.xml

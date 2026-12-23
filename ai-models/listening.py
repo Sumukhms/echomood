@@ -13,6 +13,8 @@ from pymongo.errors import DuplicateKeyError
 
 from regional_catalog import LANGUAGES, tags_for
 from mood_journey import POINTS
+from operations import tally
+from support import MESSAGE, needs_support
 
 CONTEXTS = {
     "focused": r"exam|concentrat\w*|studying|coding|work\b|focus\w*",
@@ -64,6 +66,18 @@ def listening_pages(manager, catalog, analyzer):
         plays.create_index([("username", 1), ("at", -1)])
         plays.create_index("at", expireAfterSeconds=90 * 86400)
 
+    # Plays expire after 90 days; these small totals stay so a recap can look further back.
+    # Only counts: no songs or artists. Clearing the history clears them too.
+    months = manager.db["monthly_listening"]
+    if isinstance(manager.client, MongoClient):
+        months.create_index("username")
+
+    def add_to_month(**counts):
+        month = datetime.now(timezone.utc).strftime("%Y-%m")
+        months.update_one({"_id": hashlib.sha256(f"{g.username}\0{month}".encode()).hexdigest()}, {
+            "$setOnInsert": {"username": g.username, "month": month},
+            "$inc": {key.replace("__", "."): value for key, value in counts.items()}}, upsert=True)
+
     def recent():
         return list(plays.find({"username": g.username}).sort("at", -1).limit(100))
 
@@ -87,6 +101,7 @@ def listening_pages(manager, catalog, analyzer):
         try:
             plays.insert_one({"_id": identifier, "username": g.username, "track": track,
                               "at": datetime.now(timezone.utc)})
+            add_to_month(plays=1, **({"moods__" + track["mood"]: 1} if track["mood"] else {}))
         except DuplicateKeyError:
             pass
         return jsonify(success=True)
@@ -106,6 +121,7 @@ def listening_pages(manager, catalog, analyzer):
     @api.delete("/history")
     def clear():
         plays.delete_many({"username": g.username})
+        months.delete_many({"username": g.username})
         return jsonify(success=True)
 
     @api.post("/outcome")
@@ -116,10 +132,15 @@ def listening_pages(manager, catalog, analyzer):
         identifier = data.get("mix_id")
         if not isinstance(identifier, str) or not re.fullmatch("[0-9a-f]{32}", identifier):
             return jsonify(message="Invalid mix."), 400
+        rated = plays.find_one({"username": g.username, "track.mix_id": identifier, "rating": {"$exists": True}})
         result = plays.update_many({"username": g.username, "track.mix_id": identifier},
                                    {"$set": {"rating": data["rating"]}})
         if not result.matched_count:
             return jsonify(message="Listen to this mix for five seconds before rating it."), 409
+        if not rated:
+            add_to_month(**{"ratings__" + data["rating"]: 1})
+        elif rated["rating"] != data["rating"]:
+            add_to_month(**{"ratings__" + rated["rating"]: -1, "ratings__" + data["rating"]: 1})
         return jsonify(success=True)
 
     def mix(mood, languages, daily=False, avoid=(), records=None):
@@ -221,6 +242,8 @@ def listening_pages(manager, catalog, analyzer):
         if not isinstance(data, dict) or not isinstance(data.get("text"), str) or not data["text"].strip():
             return jsonify(message="Describe the music you want."), 400
         text = data["text"].strip()[:400]
+        if needs_support(text):
+            return jsonify(message=MESSAGE, support=True), 422
         context = data.get("context") or {}
         if (not isinstance(context, dict) or not isinstance(context.get("languages", []), list)
                 or not isinstance(context.get("mood", ""), str)):
@@ -230,6 +253,8 @@ def listening_pages(manager, catalog, analyzer):
             return jsonify(message="Try describing the music another way."), 400
         mood, langs = interpret(text, context, fallback)
         felt = mood
+        if not langs or felt:
+            tally(manager.db, "read.text." + ("ok" if felt else "unclear"))
         if not felt and not langs:
             return jsonify(message="I couldn't tell the mood from that. Pick one below, or say it another way."), 422
         # Gentle songs for "angry" and for requests without a mood ("Play Kannada songs"),

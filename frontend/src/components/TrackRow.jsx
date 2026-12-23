@@ -62,7 +62,7 @@ export default function TrackRow({ track, index, onPlay, username, isLiked, onTo
       }`}
     >
       {index !== undefined && (
-        <div className="w-6 text-center text-xs text-zinc-500 shrink-0 hidden sm:block">
+        <div className="w-6 text-center text-xs text-zinc-400 shrink-0 hidden sm:block">
           <span className="group-hover:hidden">{index + 1}</span>
           <span className="hidden group-hover:inline text-white">▶</span>
         </div>
@@ -90,7 +90,7 @@ export default function TrackRow({ track, index, onPlay, username, isLiked, onTo
         <button
           onClick={(e) => { e.stopPropagation(); onToggleLike(track); }}
           className={`p-2 shrink-0 transition-colors ${
-            isLiked ? "text-gold-400" : "text-zinc-500 hover:text-white sm:opacity-0 sm:group-hover:opacity-100"
+            isLiked ? "text-gold-400" : "text-zinc-400 hover:text-white sm:opacity-0 sm:group-hover:opacity-100"
           }`}
           title={isLiked ? "Remove from Liked Songs" : "Save to Liked Songs"} aria-label={isLiked ? "Remove from Liked Songs" : "Save to Liked Songs"}
         >
@@ -103,7 +103,7 @@ export default function TrackRow({ track, index, onPlay, username, isLiked, onTo
         <div className="relative shrink-0" ref={menuRef}>
           <button
             onClick={openMenu}
-            className="p-2 text-zinc-500 hover:text-white sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
+            className="p-2 text-zinc-400 hover:text-white sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
             title="Add to playlist" aria-label="Add to playlist"
           >
             <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
@@ -115,7 +115,7 @@ export default function TrackRow({ track, index, onPlay, username, isLiked, onTo
               onClick={(e) => e.stopPropagation()}
               className="absolute right-0 top-full mt-1 z-30 w-52 max-h-60 overflow-y-auto rounded-xl border border-white/10 bg-zinc-900/95 backdrop-blur-xl shadow-2xl p-1"
             >
-              <p className="px-3 py-2 text-[10px] uppercase tracking-widest text-zinc-500">Add to playlist</p>
+              <p className="px-3 py-2 text-[10px] uppercase tracking-widest text-zinc-400">Add to playlist</p>
               {playlists === null && <p className="px-3 py-2 text-xs text-zinc-400">Loading…</p>}
               {playlists?.length === 0 && (
                 <p className="px-3 py-2 text-xs text-zinc-400">No playlists yet. Create one in Your Library.</p>

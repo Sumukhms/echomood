@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import axios from 'axios';
+import { djVoiceOn, setDjVoice } from '../usage';
 
 import { SharingControl } from "./Admin";
 import { LANGUAGES } from "./languages";
@@ -64,6 +65,7 @@ export default function Profile({ username, userProfile, onProfileUpdate, onLogo
   const [isPublic, setIsPublic] = useState(userProfile?.is_public || false);
   const [isSaving, setIsSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState('');
+  const [djVoice, setDjVoiceState] = useState(() => djVoiceOn(username));
 
   // Speech synthesis states
   const [voices, setVoices] = useState([]);
@@ -175,8 +177,19 @@ export default function Profile({ username, userProfile, onProfileUpdate, onLogo
 
       {/* AI DJ Voice Settings Section */}
       <div className="card-pad">
-        <h2 className="section-title">AI DJ voice</h2><p className="meta mt-1 mb-4">How the DJ sounds when it explains your mix.</p>
-        <div className="space-y-6">
+        <div className="flex items-start justify-between gap-4 mb-4">
+          <div><h2 className="section-title">AI DJ voice</h2><p className="meta mt-1">Speaks a short note when a new mix starts. The note always shows as text.</p></div>
+          <button
+            role="switch"
+            aria-checked={djVoice}
+            aria-label="AI DJ speaks aloud"
+            onClick={() => { setDjVoice(username, !djVoice); setDjVoiceState(!djVoice); }}
+            className={`relative inline-flex shrink-0 h-6 w-11 items-center rounded-full transition-colors ${djVoice ? 'bg-gold-500' : 'bg-zinc-700'}`}
+          >
+            <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${djVoice ? 'translate-x-6' : 'translate-x-1'}`} />
+          </button>
+        </div>
+        {djVoice && <div className="space-y-6">
           <div>
             <label className="label block mb-2">Voice</label>
             <select
@@ -254,7 +267,7 @@ export default function Profile({ username, userProfile, onProfileUpdate, onLogo
           >
             🔊 Test voice
           </button>
-        </div>
+        </div>}
       </div>
 
       {saveMessage && (

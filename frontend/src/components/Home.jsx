@@ -304,7 +304,7 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
             <p className="eyebrow mb-2">{isAi ? "Your AI mix" : "Playlist"}</p>
             <h1 className="text-3xl sm:text-5xl lg:text-6xl font-extrabold text-white tracking-tight mb-3 break-words">{name}</h1>
             <p className="text-zinc-400 text-sm">{description}</p>
-            <p className="text-zinc-500 text-xs mt-2">{tracks.length} songs</p>
+            <p className="text-zinc-400 text-xs mt-2">{tracks.length} songs</p>
           </div>
         </div>
 
@@ -356,7 +356,7 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
             return (
               <button
                 key={id}
-                onClick={() => onStartMoodRadio?.(id)}
+                onClick={() => onStartMoodRadio?.(id, { checkIn: true })}
                 disabled={!!radioLoadingMood}
                 className={`chip shrink-0 disabled:cursor-wait ${radioLoadingMood === id ? "chip-active" : ""} ${usual ? "border-gold-500/60" : ""}`}
                 title={usual

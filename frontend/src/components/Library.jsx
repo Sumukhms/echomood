@@ -329,7 +329,7 @@ export default function Library({ currentUser, onPlayTrack, enabled = true }) {
 
         <div className="flex flex-col gap-2">
           {tracks.length === 0 ? (
-            <p className="text-zinc-500 text-center py-10">This playlist is empty. Add songs to it from the player!</p>
+            <p className="text-zinc-400 text-center py-10">This playlist is empty. Add songs to it from the player!</p>
           ) : (
             tracks.map((track, idx) => (
               <div 
@@ -342,7 +342,7 @@ export default function Library({ currentUser, onPlayTrack, enabled = true }) {
                 onClick={() => onPlayTrack(track, tracks)}
                 className="group flex items-center p-3 hover:bg-white/10 rounded-lg cursor-grab active:cursor-grabbing transition-colors"
               >
-                <div className="w-8 text-center text-zinc-500 group-hover:hidden text-xs sm:text-sm flex items-center justify-center cursor-move" title="Drag to reorder">
+                <div className="w-8 text-center text-zinc-400 group-hover:hidden text-xs sm:text-sm flex items-center justify-center cursor-move" title="Drag to reorder">
                   <span className="text-[10px] sm:text-xs opacity-50 mr-0.5 sm:mr-1">☰</span>
                   {idx + 1}
                 </div>
@@ -479,7 +479,7 @@ export default function Library({ currentUser, onPlayTrack, enabled = true }) {
             
             {favorites.length === 0 ? (
               <div className="p-8 border border-white/10 border-dashed rounded-2xl text-center">
-                <p className="text-zinc-500">You haven't liked any songs yet. Click the heart icon on any track to save it here!</p>
+                <p className="text-zinc-400">You haven't liked any songs yet. Click the heart icon on any track to save it here!</p>
               </div>
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4">
@@ -494,7 +494,7 @@ export default function Library({ currentUser, onPlayTrack, enabled = true }) {
             <PlaylistImport />
             {playlists.length === 0 ? (
               <div className="p-8 border border-white/10 border-dashed rounded-2xl text-center">
-                <p className="text-zinc-500">You don't have any custom playlists yet. Create one above!</p>
+                <p className="text-zinc-400">You don't have any custom playlists yet. Create one above!</p>
               </div>
             ) : (
               <div className="grid grid-cols-2 gap-4 md:gap-8">
@@ -520,7 +520,7 @@ export default function Library({ currentUser, onPlayTrack, enabled = true }) {
                         </button>
                       </div>
                       {pl.tracks.length === 0 ? (
-                        <p className="text-xs sm:text-sm text-zinc-500 italic mt-2 sm:mt-4">Empty playlist.</p>
+                        <p className="text-xs sm:text-sm text-zinc-400 italic mt-2 sm:mt-4">Empty playlist.</p>
                       ) : (
                         <div className="space-y-2 mt-4 hidden sm:block">
                           {pl.tracks.slice(0, 5).map((track, idx) => (
@@ -533,7 +533,7 @@ export default function Library({ currentUser, onPlayTrack, enabled = true }) {
                             </div>
                           ))}
                           {pl.tracks.length > 5 && (
-                            <p className="text-xs text-zinc-500 mt-2 px-2">+ {pl.tracks.length - 5} more tracks</p>
+                            <p className="text-xs text-zinc-400 mt-2 px-2">+ {pl.tracks.length - 5} more tracks</p>
                           )}
                         </div>
                       )}

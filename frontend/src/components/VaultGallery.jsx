@@ -99,7 +99,7 @@ export default function VaultGallery({ username, onPlayTrack }) {
       {!isLoading && !error && tracks.length === 0 && (
         <div className="card p-10 text-center">
           <p className="text-sm text-zinc-300">Your vault is empty.</p>
-          <p className="text-xs text-zinc-500 mt-2">
+          <p className="text-xs text-zinc-400 mt-2">
             Upload an MP3 or WAV above. Only you can play your uploads.
           </p>
         </div>

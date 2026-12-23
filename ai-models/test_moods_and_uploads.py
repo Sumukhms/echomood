@@ -4,6 +4,7 @@ import io
 import os
 import sys
 import unittest
+from datetime import datetime
 from threading import Lock
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -14,6 +15,7 @@ from gridfs.synchronous import grid_file
 
 from database import MongoManager
 from listening import interpret
+from support import needs_support
 
 # mongomock's own GridFS switch doesn't know current PyMongo: let GridFS accept its classes
 grid_file.Database = (grid_file.Database, mongomock.Database)
@@ -80,7 +82,7 @@ class ServerTests(unittest.TestCase):
 
     def setUp(self):
         self.server.limiter.reset()
-        for name in ("mood_history", "vault_audio.files", "vault_audio.chunks", "favorites", "playlists"):
+        for name in ("mood_history", "vault_audio.files", "vault_audio.chunks", "favorites", "playlists", "event_daily"):
             self.users.db[name].delete_many({})
         self.log = patch.object(self.users, "log_mood_history").start()
         patch.object(self.users, "get_user_skips", return_value=[], create=True).start()
@@ -124,6 +126,58 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(reply.status_code, 422)
         self.assertIn("couldn't tell", reply.json["message"])
         self.log.assert_not_called()
+
+    def test_helpline_instead_of_songs(self):
+        for text in ("I want to die", "i don’t want to live anymore", "main marna chahta hoon", "ಸಾಯಬೇಕು ಅನಿಸುತ್ತಿದೆ",
+                     "मुझे आत्महत्या के विचार आते हैं", "தற்கொலை", "खुदकुशी", "చనిపోవాలని ఉంది"):
+            self.assertTrue(needs_support(text), text)
+        for text in ("songs to die for", "dying to dance", "suicide squad songs", "kill bill soundtrack",
+                     "sad songs", "play Marana Mass", "workout that kills"):
+            self.assertFalse(needs_support(text), text)
+        reply = self.client.post("/api/listening/dj", headers=self.asha, json={"text": "I want to die"})
+        self.assertTrue(reply.json["support"])
+        self.assertIn("14416", reply.json["message"])
+        with patch.object(self.server.voice_analyzer, "analyze_file", return_value="support"):
+            self.assertTrue(self.send("/api/analyze/voice", "audio", b"x").json["support"])
+        self.log.assert_not_called()
+        self.assertEqual(self.users.db.event_daily.count_documents({}), 0)
+
+    def test_tapped_moods_are_check_ins(self):
+        def tap(**extra):
+            self.client.post("/api/radio/next", headers=self.asha, json=dict(seed_mood="sad", **extra))
+        with patch.object(self.users, "get_mood_history", return_value=[]):
+            tap()
+            self.log.assert_not_called()
+            tap(check_in=True)
+        self.log.assert_called_once_with("asha", "sad", "tap")
+        now = datetime.utcnow().isoformat()
+        with patch.object(self.users, "get_mood_history", return_value=[{"mood": "sad", "timestamp": now}]):
+            tap(check_in=True)
+        self.log.assert_called_once()
+
+    def test_counts_without_names(self):
+        for kind, code in (("door", 204), ("link", 204), ("asha", 400)):
+            self.assertEqual(self.client.post("/api/usage/visit", json={"kind": kind}).status_code, code)
+        self.client.post("/api/listening/dj", headers=self.asha, json={"text": "zzz"})
+        with patch.dict(os.environ, {"JWT_SECRET": "temporary-test-key" * 3}):
+            for _ in range(2):
+                self.client.post("/api/usage", headers=self.asha, json={"kind": "start"})
+        user = self.users.users.find_one({"username": "asha"})
+        self.assertIn("first_play", user)
+        rows = {row["name"]: row["count"] for row in self.users.db.event_daily.find()}
+        self.assertEqual(rows, {"door": 1, "link": 1, "read.text.unclear": 1})
+        self.users.db.dashboard_admins.insert_one({"_id": user["_id"], "enabled": True})
+        seen = self.client.get("/api/admin/overview", headers=self.asha).json
+        self.assertEqual((seen["signups"], seen["firstPlays"], seen["events"]["door"]), (2, 1, 1))
+
+    def test_health_notices_a_lost_database(self):
+        self.server.HEALTH["until"] = 0
+        with patch.object(self.server, "database_answers", return_value=False) as check:
+            self.assertEqual(self.client.get("/api/health").status_code, 503)
+            self.assertEqual(self.client.get("/api/health").status_code, 503)
+            check.assert_called_once()
+        self.server.HEALTH["until"] = 0
+        self.assertEqual(self.client.get("/api/health").status_code, 200)
 
     def test_analysis_limits(self):
         big = b"x" * (6 * 1024 * 1024)

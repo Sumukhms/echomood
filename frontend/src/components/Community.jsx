@@ -118,7 +118,7 @@ export default function Community({ username, onPlayTrack }) {
             <p className="text-xs text-gold-400 block mb-2 font-bold">{isBlend ? 'Community Blend' : 'Shared Playlist'}</p>
             <h1 className="text-2xl sm:text-4xl md:text-5xl lg:text-7xl font-black text-white tracking-tighter mb-4">{name}</h1>
             <p className="text-zinc-400 text-sm">{description}</p>
-            <p className="text-zinc-500 text-xs mt-2 font-bold">
+            <p className="text-zinc-400 text-xs mt-2 font-bold">
               Echomood • {tracks?.length || 0} songs
             </p>
           </div>
@@ -158,7 +158,7 @@ export default function Community({ username, onPlayTrack }) {
               onClick={() => onPlayTrack(track, tracks)}
               className="group flex items-center p-3 hover:bg-white/10 rounded-lg cursor-pointer transition-colors"
             >
-              <div className="w-8 text-center text-zinc-500 group-hover:hidden text-sm">
+              <div className="w-8 text-center text-zinc-400 group-hover:hidden text-sm">
                 {idx + 1}
               </div>
               <div className="w-8 text-center text-zinc-400 hidden group-hover:block text-sm">
@@ -216,7 +216,7 @@ export default function Community({ username, onPlayTrack }) {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
               {/* Liked Songs */}
               <div className="bg-black/30 border border-white/10 rounded-2xl p-6">
-                <h3 className="text-xl font-bold mb-4 flex items-center gap-2">❤️ Liked Songs <span className="text-sm font-normal text-zinc-500">({userProfile.liked_songs?.length || 0})</span></h3>
+                <h3 className="text-xl font-bold mb-4 flex items-center gap-2">❤️ Liked Songs <span className="text-sm font-normal text-zinc-400">({userProfile.liked_songs?.length || 0})</span></h3>
                 <div className="space-y-2 max-h-96 overflow-y-auto pr-2">
                   {userProfile.liked_songs?.length > 0 ? (
                     userProfile.liked_songs.map((track, idx) => (
@@ -230,18 +230,18 @@ export default function Community({ username, onPlayTrack }) {
                           <p className="text-sm text-white truncate group-hover:text-gold-400 transition-colors">{track.track_name}</p>
                           <p className="text-xs text-zinc-400 truncate">{track.artist_name}</p>
                         </div>
-                        <span className="text-xs text-zinc-500 group-hover:text-white">▶</span>
+                        <span className="text-xs text-zinc-400 group-hover:text-white">▶</span>
                       </div>
                     ))
                   ) : (
-                    <p className="text-sm text-zinc-500 italic">No liked songs yet.</p>
+                    <p className="text-sm text-zinc-400 italic">No liked songs yet.</p>
                   )}
                 </div>
               </div>
 
               {/* Playlists */}
               <div className="bg-black/30 border border-white/10 rounded-2xl p-6">
-                <h3 className="text-xl font-bold mb-4 flex items-center gap-2">🎵 Playlists <span className="text-sm font-normal text-zinc-500">({userProfile.playlists?.length || 0})</span></h3>
+                <h3 className="text-xl font-bold mb-4 flex items-center gap-2">🎵 Playlists <span className="text-sm font-normal text-zinc-400">({userProfile.playlists?.length || 0})</span></h3>
                 <div className="space-y-4 max-h-96 overflow-y-auto pr-2">
                   {userProfile.playlists?.length > 0 ? (
                     userProfile.playlists.map(pl => (
@@ -275,20 +275,20 @@ export default function Community({ username, onPlayTrack }) {
                                 onPlayTrack(t, pl.tracks);
                               }}
                             >
-                              <span className="text-zinc-600 mr-2">{i+1}.</span>{t.track_name} - {t.artist_name}
+                              <span className="text-zinc-400 mr-2">{i+1}.</span>{t.track_name} - {t.artist_name}
                             </div>
                           ))}
                           {pl.tracks?.length > 3 && (
-                            <p className="text-xs text-zinc-500 mt-1 italic">+ {pl.tracks.length - 3} more</p>
+                            <p className="text-xs text-zinc-400 mt-1 italic">+ {pl.tracks.length - 3} more</p>
                           )}
                           {(!pl.tracks || pl.tracks.length === 0) && (
-                            <p className="text-xs text-zinc-600 italic">Empty playlist</p>
+                            <p className="text-xs text-zinc-400 italic">Empty playlist</p>
                           )}
                         </div>
                       </div>
                     ))
                   ) : (
-                    <p className="text-sm text-zinc-500 italic">No playlists yet.</p>
+                    <p className="text-sm text-zinc-400 italic">No playlists yet.</p>
                   )}
                 </div>
               </div>
@@ -311,7 +311,7 @@ export default function Community({ username, onPlayTrack }) {
       {users.length === 0 ? (
         <div className="text-center py-20 border border-dashed border-white/20 rounded-2xl bg-white/5">
           <p className="text-zinc-400 mb-2">No public users found.</p>
-          <p className="text-sm text-zinc-500">Go to your Profile settings to make your account public!</p>
+          <p className="text-sm text-zinc-400">Go to your Profile settings to make your account public!</p>
         </div>
       ) : (
         <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-6">

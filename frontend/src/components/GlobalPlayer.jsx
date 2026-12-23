@@ -119,6 +119,20 @@ export default function GlobalPlayer({
   const [playlists, setPlaylists] = useState([]);
   const [showPlaylistMenu, setShowPlaylistMenu] = useState(false);
   const [isFullScreen, setIsFullScreen] = useState(false);
+  // The full player is a step in the browser history, so the phone's Back button closes it
+  const openFullPlayer = () => {
+    window.history.pushState({ fullPlayer: true }, "");
+    setIsFullScreen(true);
+  };
+  const closeFullPlayer = () => {
+    if (window.history.state?.fullPlayer) window.history.back();
+    else setIsFullScreen(false);
+  };
+  useEffect(() => {
+    const onBack = () => setIsFullScreen(Boolean(window.history.state?.fullPlayer));
+    window.addEventListener("popstate", onBack);
+    return () => window.removeEventListener("popstate", onBack);
+  }, []);
 
   // Sleep Timer state
   // Sleep Timer state
@@ -583,7 +597,7 @@ export default function GlobalPlayer({
       ro.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [isFullScreen, isExternal, showLyrics]);
+  }, [isFullScreen, isExternal, showLyrics, showQueue]);
 
   // Halfway through a song, look up the next one so it starts instantly
   const pastHalfway = duration > 0 && currentTime > duration / 2;
@@ -1019,6 +1033,51 @@ export default function GlobalPlayer({
   // Always allow skipping forward to trigger Smart Radio infinite music!
   const canSkipForward = true;
 
+  const queueList = (
+    <div className="flex flex-col gap-2">
+      {queue.map((track, idx) => {
+        const isActive = idx === currentTrackIndex;
+        return (
+          <div 
+            key={idx}
+            onClick={() => playTrackAtIndex && playTrackAtIndex(idx)}
+            className={`flex items-center justify-between p-2 rounded-xl group transition-colors cursor-pointer ${ isActive ? 'bg-gold-500/10 border border-gold-500/30' : 'hover:bg-white/5 border border-transparent' }`}
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="relative w-10 h-10 rounded-md overflow-hidden shrink-0">
+                <img src={track.cover_url || '/covers/calm.png'} className="w-full h-full object-cover" />
+                {isActive && (
+                  <div className="absolute inset-0 bg-black/60 flex items-center justify-center">
+                    <div className="flex gap-0.5 items-end h-3">
+                      <div className="w-0.5 bg-gold-400 h-1 animate-[bounce_1s_infinite]"></div>
+                      <div className="w-0.5 bg-gold-400 h-3 animate-[bounce_1s_infinite_0.2s]"></div>
+                      <div className="w-0.5 bg-gold-400 h-2 animate-[bounce_1s_infinite_0.4s]"></div>
+                    </div>
+                  </div>
+                )}
+              </div>
+              <div className="min-w-0">
+                <p className={`truncate text-sm font-medium ${isActive ? 'text-gold-400' : 'text-white'}`}>
+                  {track.track_name}
+                </p>
+                <p className="truncate text-xs text-zinc-400">{track.artist_name}</p>
+              </div>
+            </div>
+            
+            {!isActive && removeFromQueue && (
+              <button aria-label="Remove from queue" 
+                onClick={(e) => { e.stopPropagation(); removeFromQueue(idx); }}
+                className="p-2 text-zinc-400 hover:text-red-400 transition-all shrink-0"
+              >
+                ✕
+              </button>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+
   const togglePlaylistMenu = (e) => {
     e.stopPropagation();
     setShowPlaylistMenu(!showPlaylistMenu);
@@ -1047,7 +1106,7 @@ export default function GlobalPlayer({
 
       {/* Full Screen Dismiss Button */}
       {isFullScreen && (
-        <button aria-label="Close full-screen player" onClick={() => setIsFullScreen(false)} className="absolute top-6 left-6 text-white/50 hover:text-white p-2">
+        <button aria-label="Close full-screen player" onClick={closeFullPlayer} className="absolute top-6 left-6 text-white/50 hover:text-white p-2">
           <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7"></path></svg>
         </button>
       )}
@@ -1061,35 +1120,6 @@ export default function GlobalPlayer({
             <LiveLyrics track={currentTrack} currentTime={currentTime} onLineChange={handleLyricChange} onSeek={isGuest ? undefined : (t) => handleSeek({ target: { value: t } })} />
           </div>
         )}
-      </div>
-
-      {/* EQ Drawer */}
-      <div 
-        className={`absolute bottom-full left-0 right-0 bg-black/95 border-t border-white/10 transition-all duration-500 overflow-hidden ${ showEQ ? "max-h-[40vh] opacity-100" : "max-h-0 opacity-0 border-t-transparent" }`}
-      >
-        <div className="max-w-xl mx-auto py-6 px-4">
-          <div className="flex justify-between items-center mb-6">
-            <h3 className="text-white font-medium text-sm">Equalizer</h3>
-            <div className="flex gap-2">
-              {['flat', 'bass', 'vocal', 'acoustic'].map(p => (
-                <button key={p} onClick={() => setEqPreset(p)} className="chip px-3 py-1 text-xs capitalize">{p}</button>
-              ))}
-            </div>
-          </div>
-          <div className="flex justify-between gap-4">
-            {[60, 230, 910, 3600, 14000].map(freq => (
-              <div key={freq} className="flex flex-col items-center gap-2">
-                <input 
-                  type="range" aria-label={`Equalizer ${freq >= 1000 ? freq / 1000 + " kHz" : freq + " Hz"}`} min="-12" max="12" value={eqBands[freq] || 0}
-                  onChange={(e) => setEqBands(prev => ({...prev, [freq]: Number(e.target.value)}))}
-                  className="h-24 w-1 accent-gold-500 appearance-none bg-zinc-800 rounded-full vertical-range"
-                  style={{ writingMode: 'vertical-lr', direction: 'rtl' }}
-                />
-                <span className="text-[11px] text-zinc-500">{freq > 1000 ? `${freq/1000}k` : freq}</span>
-              </div>
-            ))}
-          </div>
-        </div>
       </div>
 
       {/* Hidden audio element — only used for local mp3 tracks and proxied external tracks */}
@@ -1148,14 +1178,14 @@ export default function GlobalPlayer({
             AI DJ{djNote.mood ? ` · ${djNote.mood}` : ""}
           </span>
           <p className="flex-1 min-w-0 truncate text-zinc-300" title={djNote.text}>{djNote.text}</p>
-          <button onClick={onDismissDjNote} className="shrink-0 text-zinc-500 hover:text-white px-1" aria-label="Dismiss DJ note">✕</button>
+          <button onClick={onDismissDjNote} className="shrink-0 text-zinc-400 hover:text-white px-1" aria-label="Dismiss DJ note">✕</button>
         </div>
       )}
 
-      <div className={`mx-auto px-4 ${isFullScreen ? 'max-w-4xl h-full flex flex-col justify-center py-20' : 'max-w-6xl py-3'}`}>
+      <div className={`mx-auto px-4 ${isFullScreen ? `max-w-4xl h-full flex flex-col justify-center ${showLyrics || showQueue ? "pt-16 pb-4 md:py-20" : "py-20"}` : 'max-w-6xl py-3'}`}>
         {isFullScreen ? (
           /* FULLSCREEN PLAYER (Mobile and Desktop) */
-          <div className="flex-1 flex flex-col items-center justify-center animate-fade-in w-full max-w-xl mx-auto h-full">
+          <div className="full-player flex-1 flex flex-col items-center justify-center animate-fade-in w-full max-w-xl mx-auto h-full">
             {/* Artwork (or the video, laid over this slot) */}
             {currentTrack && isExternal && (
               <div ref={videoSlotRef} className="w-full max-w-xl aspect-video mb-6 rounded-2xl bg-black/40" />
@@ -1163,15 +1193,21 @@ export default function GlobalPlayer({
             {currentTrack && !isExternal && (
               <img 
                 src={currentTrack.cover_url || '/logo-small.png'} 
-                className={`w-64 h-64 sm:w-80 sm:h-80 object-cover rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.5)] mb-6 transition-all duration-300 ${showLyrics ? 'hidden md:block' : 'block'}`}
+                className={`w-64 h-64 sm:w-80 sm:h-80 object-cover rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.5)] mb-6 transition-all duration-300 ${showLyrics || showQueue ? 'hidden md:block' : 'block'}`}
                 alt="cover"
               />
             )}
 
             {/* Live Lyrics in Full Screen */}
             {showLyrics && currentTrack && (
-              <div className="w-full h-[40vh] overflow-hidden mb-6 relative z-10 bg-black/20 rounded-2xl p-4 border border-white/5">
+              <div className="w-full h-[40vh] min-h-[96px] overflow-hidden mb-6 relative z-10 bg-black/20 rounded-2xl p-4 border border-white/5">
                 <LiveLyrics track={currentTrack} currentTime={currentTime} onLineChange={handleLyricChange} onSeek={isGuest ? undefined : (t) => handleSeek({ target: { value: t } })} />
+              </div>
+            )}
+
+            {showQueue && (
+              <div className="w-full h-[40vh] min-h-[96px] overflow-y-auto mb-6 relative z-10 bg-black/20 rounded-2xl p-3 border border-white/5 custom-scrollbar" aria-label="Up next">
+                {queueList}
               </div>
             )}
 
@@ -1181,11 +1217,12 @@ export default function GlobalPlayer({
                 <div className="min-w-0 text-left">
                   <h2 className="text-2xl sm:text-3xl font-bold text-white truncate">{currentTrack.track_name}</h2>
                   <p className="text-sm sm:text-base text-zinc-400 truncate mt-1">{currentTrack.artist_name}</p>
-                  {isLoadingYoutube ? <span className="block text-xs mt-1 text-zinc-500">Finding full song…</span> : unavailableNote && playbackSource === "unavailable" ? <span className="block text-xs mt-1 text-gold-400">{unavailableNote}</span> : null}
+                  {isLoadingYoutube ? <span className="block text-xs mt-1 text-zinc-400">Finding full song…</span> : unavailableNote && playbackSource === "unavailable" ? <span className="block text-xs mt-1 text-gold-400">{unavailableNote}</span> : null}
                 </div>
                 <button 
                   onClick={toggleLike}
-                  className={`text-2xl hover:scale-110 transition-transform ${isLiked ? 'text-red-500' : 'text-zinc-500 hover:text-white'}`}
+                  aria-label="Like this song" aria-pressed={isLiked}
+                  className={`text-2xl hover:scale-110 transition-transform ${isLiked ? 'text-red-500' : 'text-zinc-400 hover:text-white'}`}
                 >
                   {isLiked ? '❤️' : '🤍'}
                 </button>
@@ -1212,8 +1249,8 @@ export default function GlobalPlayer({
             <div className="w-full flex items-center justify-between mb-8 px-4">
               <button
                 onClick={() => setIsShuffle(!isShuffle)}
-                className={`p-2 rounded-full transition-colors ${isShuffle ? "text-gold-400" : "text-zinc-500 hover:text-white"}`}
-                title="Shuffle" aria-label="Shuffle"
+                className={`p-2 rounded-full transition-colors ${isShuffle ? "text-gold-400" : "text-zinc-400 hover:text-white"}`}
+                title="Shuffle" aria-label="Shuffle" aria-pressed={isShuffle}
               >
                 <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" /></svg>
               </button>
@@ -1228,6 +1265,7 @@ export default function GlobalPlayer({
 
               <button
                 onClick={togglePlayback}
+                aria-label={isPlaying ? "Pause" : "Play"}
                 disabled={isGuest || !currentTrack || isLoadingYoutube || (!isExternal && audioError)}
                 className="w-16 h-16 flex items-center justify-center rounded-full bg-white text-black hover:scale-105 disabled:opacity-30 disabled:hover:scale-100 transition-all shadow-lg"
               >
@@ -1248,8 +1286,8 @@ export default function GlobalPlayer({
 
               <button
                 onClick={() => setRepeatMode((prev) => (prev + 1) % 3)}
-                className={`p-2 rounded-full transition-colors ${repeatMode > 0 ? "text-gold-400" : "text-zinc-500 hover:text-white"}`}
-                title={repeatMode === 2 ? "Repeat One" : repeatMode === 1 ? "Repeat All" : "Repeat Off"}
+                className={`p-2 rounded-full transition-colors ${repeatMode > 0 ? "text-gold-400" : "text-zinc-400 hover:text-white"}`}
+                title={repeatMode === 2 ? "Repeat One" : repeatMode === 1 ? "Repeat All" : "Repeat Off"} aria-label={repeatMode === 2 ? "Repeat One" : repeatMode === 1 ? "Repeat All" : "Repeat Off"}
               >
                 {repeatMode === 2 ? (
                   <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /><text x="12" y="16" fontSize="8" fill="currentColor" textAnchor="middle" stroke="none">1</text></svg>
@@ -1272,9 +1310,9 @@ export default function GlobalPlayer({
                 </button>
                 {showPlaylistMenu && (
                   <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-48 bg-zinc-900 border border-white/10 rounded-xl shadow-2xl py-2 z-50 animate-fade-in">
-                    <p className="px-3 py-1 text-[11px] text-zinc-500">Add to Playlist</p>
+                    <p className="px-3 py-1 text-[11px] text-zinc-400">Add to Playlist</p>
                     {playlists.length === 0 ? (
-                      <p className="px-3 py-2 text-xs text-zinc-500 italic">No playlists found</p>
+                      <p className="px-3 py-2 text-xs text-zinc-400 italic">No playlists found</p>
                     ) : (
                       playlists.map(pl => (
                         <button 
@@ -1298,7 +1336,7 @@ export default function GlobalPlayer({
                   url: `${window.location.origin}/?play=${encodeURIComponent(currentTrack.track_name)}`,
                 })}
                 className="p-2 rounded-full transition-all text-zinc-400 hover:text-white hover:bg-white/10"
-                title="Copy Song Link"
+                title="Share this song" aria-label="Share this song"
               >
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" strokeLinecap="round" strokeLinejoin="round"/>
@@ -1308,8 +1346,8 @@ export default function GlobalPlayer({
 
 
 
-              {/* EQ Toggle */}
-              <button
+              {/* Equalizer: works on uploads only, YouTube's sound can't be changed */}
+              {!isExternal && (<button
                 onClick={() => setShowEQ(!showEQ)}
                 className={`p-2 rounded-full transition-all ${ showEQ ? "bg-white text-black " : "text-zinc-400 hover:text-white hover:bg-white/10" }`}
                 title="Equalizer" aria-label="Equalizer"
@@ -1317,11 +1355,20 @@ export default function GlobalPlayer({
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M4 22v-6M4 8V2M12 22v-9M12 5V2M20 22v-12M20 6V2M1 14h6M9 11h6M17 8h6" strokeLinecap="round" strokeLinejoin="round"/>
                 </svg>
+              </button>)}
+
+              {/* Up next */}
+              <button
+                onClick={() => { setShowQueue(!showQueue); setShowLyrics(false); }}
+                aria-expanded={showQueue}
+                className={`text-xs px-4 py-2 rounded-full transition-all ${ showQueue ? "bg-gold-500 text-black font-semibold" : "border border-zinc-700 text-zinc-400 hover:text-white" }`}
+              >
+                Up next
               </button>
 
               {/* Lyrics Toggle */}
               <button
-                onClick={() => setShowLyrics(!showLyrics)}
+                onClick={() => { setShowLyrics(!showLyrics); setShowQueue(false); }}
                 className={`text-xs px-4 py-2 rounded-full transition-all ${ showLyrics ? "bg-gold-500 text-black font-semibold" : "border border-zinc-700 text-zinc-400 hover:text-white" }`}
               >
                 Lyrics
@@ -1331,15 +1378,15 @@ export default function GlobalPlayer({
               <div className="relative">
                 <button
                   onClick={() => setShowSleepMenu(!showSleepMenu)}
-                  className={`text-2xl p-1 rounded-full transition-colors ${sleepTimer !== null ? 'text-gold-400' : 'text-zinc-500 hover:text-white'}`}
-                  title={sleepTimer !== null ? `Sleep in ${sleepTimer}m` : "Sleep Timer"}
+                  className={`text-2xl p-1 rounded-full transition-colors ${sleepTimer !== null ? 'text-gold-400' : 'text-zinc-400 hover:text-white'}`}
+                  title={sleepTimer !== null ? `Sleep in ${sleepTimer}m` : "Sleep Timer"} aria-label={sleepTimer !== null ? `Sleep in ${sleepTimer}m` : "Sleep Timer"}
                 >
                   🌙
                   {sleepTimer !== null && <span className="absolute -top-1 -right-2 text-[11px] bg-gold-500 text-black px-1 rounded-full font-bold">{sleepTimer}m</span>}
                 </button>
                 {showSleepMenu && (
                   <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-32 bg-zinc-900 border border-white/10 rounded-xl shadow-2xl py-2 z-50 animate-fade-in flex flex-col">
-                    <p className="px-3 py-1 text-[11px] text-zinc-500">Sleep Timer</p>
+                    <p className="px-3 py-1 text-[11px] text-zinc-400">Sleep Timer</p>
                     {[15, 30, 60].map(mins => (
                       <button 
                         key={mins}
@@ -1378,7 +1425,7 @@ export default function GlobalPlayer({
               {/* Artwork & Info (Clicks to expand) */}
               <div 
                 className="flex items-center gap-3 min-w-0 flex-1 cursor-pointer pr-4"
-                onClick={() => setIsFullScreen(true)}
+                onClick={openFullPlayer}
               >
                 <img 
                   src={currentTrack?.cover_url || '/logo-small.png'} 
@@ -1388,7 +1435,7 @@ export default function GlobalPlayer({
                 <div className="min-w-0">
                   <p className="text-xs text-white font-medium truncate">{currentTrack ? currentTrack.track_name : "No track playing"}</p>
                   <p className="text-[11px] text-zinc-400 truncate mt-0.5">{currentTrack?.artist_name}</p>
-                  {isLoadingYoutube ? <span className="block text-[11px] text-zinc-500">Finding full song…</span> : unavailableNote && playbackSource === "unavailable" ? <span className="block text-[11px] text-gold-400">{unavailableNote}</span> : null}
+                  {isLoadingYoutube ? <span className="block text-[11px] text-zinc-400">Finding full song…</span> : unavailableNote && playbackSource === "unavailable" ? <span className="block text-[11px] text-gold-400">{unavailableNote}</span> : null}
                 </div>
               </div>
 
@@ -1396,12 +1443,14 @@ export default function GlobalPlayer({
               <div className="flex items-center gap-3 shrink-0">
                 <button 
                   onClick={toggleLike}
-                  className={`text-lg p-1 transition-transform ${isLiked ? 'text-red-500' : 'text-zinc-500'}`}
+                  aria-label="Like this song" aria-pressed={isLiked}
+                  className={`text-lg p-1 transition-transform ${isLiked ? 'text-red-500' : 'text-zinc-400'}`}
                 >
                   {isLiked ? '❤️' : '🤍'}
                 </button>
                 <button
                   onClick={togglePlayback}
+                  aria-label={isPlaying ? "Pause" : "Play"}
                   disabled={isGuest || !currentTrack || isLoadingYoutube || (!isExternal && audioError)}
                   className="w-9 h-9 flex items-center justify-center rounded-full bg-white text-black hover:scale-105 transition-all"
                 >
@@ -1429,23 +1478,24 @@ export default function GlobalPlayer({
                   src={currentTrack?.cover_url || '/logo-small.png'} 
                   alt="cover" 
                   className="w-14 h-14 rounded-xl shadow-lg object-cover cursor-pointer hover:opacity-80 transition-opacity shrink-0"
-                  onClick={() => setIsFullScreen(true)}
+                  onClick={openFullPlayer}
                 />
                 <div className="min-w-0 flex-1">
-                  <p className="text-[11px] text-zinc-500 mb-0.5">{currentTrack?.mood || "Now playing"} · {currentTrackIndex + 1}/{queue.length}</p>
+                  <p className="text-[11px] text-zinc-400 mb-0.5">{currentTrack?.mood || "Now playing"} · {currentTrackIndex + 1}/{queue.length}</p>
                   {currentTrack ? (
                     <>
                       <p className="text-sm text-white truncate font-medium">{currentTrack.track_name}</p>
                       <p className="text-xs text-zinc-400 truncate">{currentTrack.artist_name}</p>
-                  {isLoadingYoutube ? <span className="block text-[11px] text-zinc-500">Finding full song…</span> : unavailableNote && playbackSource === "unavailable" ? <span className="block text-[11px] text-gold-400">{unavailableNote}</span> : null}
+                  {isLoadingYoutube ? <span className="block text-[11px] text-zinc-400">Finding full song…</span> : unavailableNote && playbackSource === "unavailable" ? <span className="block text-[11px] text-gold-400">{unavailableNote}</span> : null}
                     </>
                   ) : (
-                    <p className="text-sm text-zinc-500">No track playing</p>
+                    <p className="text-sm text-zinc-400">No track playing</p>
                   )}
                 </div>
                 <button 
                   onClick={toggleLike}
-                  className={`text-lg shrink-0 ml-2 transition-transform hover:scale-110 ${isLiked ? 'text-red-500' : 'text-zinc-500 hover:text-white'}`}
+                  aria-label="Like this song" aria-pressed={isLiked}
+                  className={`text-lg shrink-0 ml-2 transition-transform hover:scale-110 ${isLiked ? 'text-red-500' : 'text-zinc-400 hover:text-white'}`}
                   title={isLiked ? "Unlike" : "Like"}
                 >
                   {isLiked ? '❤️' : '🤍'}
@@ -1458,8 +1508,8 @@ export default function GlobalPlayer({
                 <div className="flex items-center gap-5">
                   <button
                     onClick={() => setIsShuffle(!isShuffle)}
-                    className={`p-1 rounded-full transition-colors ${isShuffle ? "text-gold-400" : "text-zinc-500 hover:text-white"}`}
-                    title="Shuffle" aria-label="Shuffle"
+                    className={`p-1 rounded-full transition-colors ${isShuffle ? "text-gold-400" : "text-zinc-400 hover:text-white"}`}
+                    title="Shuffle" aria-label="Shuffle" aria-pressed={isShuffle}
                   >
                     <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" /></svg>
                   </button>
@@ -1474,6 +1524,7 @@ export default function GlobalPlayer({
 
                   <button
                     onClick={togglePlayback}
+                    aria-label={isPlaying ? "Pause" : "Play"}
                     disabled={isGuest || !currentTrack || isLoadingYoutube || (!isExternal && audioError)}
                     className="w-10 h-10 flex items-center justify-center rounded-full bg-white text-black hover:scale-105 disabled:opacity-30 disabled:hover:scale-100 transition-all"
                   >
@@ -1494,8 +1545,8 @@ export default function GlobalPlayer({
 
                   <button
                     onClick={() => setRepeatMode((prev) => (prev + 1) % 3)}
-                    className={`p-1 rounded-full transition-colors ${repeatMode > 0 ? "text-gold-400" : "text-zinc-500 hover:text-white"}`}
-                    title={repeatMode === 2 ? "Repeat One" : repeatMode === 1 ? "Repeat All" : "Repeat Off"}
+                    className={`p-1 rounded-full transition-colors ${repeatMode > 0 ? "text-gold-400" : "text-zinc-400 hover:text-white"}`}
+                    title={repeatMode === 2 ? "Repeat One" : repeatMode === 1 ? "Repeat All" : "Repeat Off"} aria-label={repeatMode === 2 ? "Repeat One" : repeatMode === 1 ? "Repeat All" : "Repeat Off"}
                   >
                     {repeatMode === 2 ? (
                       <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /><text x="12" y="16" fontSize="8" fill="currentColor" textAnchor="middle" stroke="none">1</text></svg>
@@ -1507,7 +1558,7 @@ export default function GlobalPlayer({
 
                 {/* Scrubber slider */}
                 <div className="w-full flex items-center gap-3">
-                  <span className="text-[11px] text-zinc-500 w-8 text-right shrink-0">{formatTime(currentTime)}</span>
+                  <span className="text-[11px] text-zinc-400 w-8 text-right shrink-0">{formatTime(currentTime)}</span>
                   <input
                     type="range" aria-label="Song position" aria-valuetext={`${formatTime(currentTime)} of ${formatTime(duration)}`}
                     min={0}
@@ -1518,12 +1569,12 @@ export default function GlobalPlayer({
                     disabled={!currentTrack || (audioError && !isExternal)}
                     className="w-full h-1 bg-zinc-800 rounded-lg appearance-none cursor-pointer accent-gold-500"
                   />
-                  <span className="text-[11px] text-zinc-500 w-8 shrink-0">{formatTime(duration)}</span>
+                  <span className="text-[11px] text-zinc-400 w-8 shrink-0">{formatTime(duration)}</span>
                 </div>
               </div>
 
               {/* Right Column: Playlist, Lyrics, Sleep, Volume, Fullscreen */}
-              <div className="flex items-center gap-3 w-64 justify-end shrink-0">
+              <div className="flex items-center gap-3 w-80 justify-end shrink-0">
                 {/* Playlist add */}
                 <div className="relative">
                   <button 
@@ -1535,9 +1586,9 @@ export default function GlobalPlayer({
                   </button>
                   {showPlaylistMenu && (
                     <div className="absolute bottom-full right-0 mb-2 w-48 bg-zinc-900 border border-white/10 rounded-xl shadow-2xl py-2 z-50 animate-fade-in">
-                      <p className="px-3 py-1 text-[11px] text-zinc-500">Add to Playlist</p>
+                      <p className="px-3 py-1 text-[11px] text-zinc-400">Add to Playlist</p>
                       {playlists.length === 0 ? (
-                        <p className="px-3 py-2 text-xs text-zinc-500 italic">No playlists found</p>
+                        <p className="px-3 py-2 text-xs text-zinc-400 italic">No playlists found</p>
                       ) : (
                         playlists.map(pl => (
                           <button 
@@ -1555,6 +1606,13 @@ export default function GlobalPlayer({
 
                 {/* Lyrics toggle */}
                 <button
+                  onClick={() => setShowQueue(!showQueue)}
+                  aria-expanded={showQueue}
+                  className={`text-[11px] whitespace-nowrap px-3 py-1.5 rounded-full transition-all ${ showQueue ? "bg-gold-500 text-black font-semibold" : "border border-zinc-700 text-zinc-400 hover:text-white" }`}
+                >
+                  Up next
+                </button>
+                <button
                   onClick={() => setShowLyrics(!showLyrics)}
                   className={`text-[11px] px-3 py-1.5 rounded-full transition-all ${ showLyrics ? "bg-gold-500 text-black font-semibold" : "border border-zinc-700 text-zinc-400 hover:text-white" }`}
                 >
@@ -1565,15 +1623,15 @@ export default function GlobalPlayer({
                 <div className="relative">
                   <button
                     onClick={() => setShowSleepMenu(!showSleepMenu)}
-                    className={`text-lg p-1 rounded-full transition-colors ${sleepTimer !== null ? 'text-gold-400' : 'text-zinc-500'}`}
-                    title={sleepTimer !== null ? `Sleep in ${sleepTimer}m` : "Sleep Timer"}
+                    className={`text-lg p-1 rounded-full transition-colors ${sleepTimer !== null ? 'text-gold-400' : 'text-zinc-400'}`}
+                    title={sleepTimer !== null ? `Sleep in ${sleepTimer}m` : "Sleep Timer"} aria-label={sleepTimer !== null ? `Sleep in ${sleepTimer}m` : "Sleep Timer"}
                   >
                     🌙
                     {sleepTimer !== null && <span className="absolute -top-1 -right-2 text-[11px] bg-gold-500 text-black px-1 rounded-full font-bold">{sleepTimer}m</span>}
                   </button>
                   {showSleepMenu && (
                     <div className="absolute bottom-full right-0 mb-2 w-32 bg-zinc-900 border border-white/10 rounded-xl shadow-2xl py-2 z-50 animate-fade-in flex flex-col">
-                      <p className="px-3 py-1 text-[11px] text-zinc-500">Sleep Timer</p>
+                      <p className="px-3 py-1 text-[11px] text-zinc-400">Sleep Timer</p>
                       {[15, 30, 60].map(mins => (
                         <button 
                           key={mins}
@@ -1597,7 +1655,7 @@ export default function GlobalPlayer({
 
                 {/* Volume slider */}
                 <div className="flex items-center gap-2 w-24">
-                  <span className="text-[11px] text-zinc-500">{isMuted || volume === 0 ? "🔇" : "🔈"}</span>
+                  <span className="text-[11px] text-zinc-400">{isMuted || volume === 0 ? "🔇" : "🔈"}</span>
                   <input
                     type="range" aria-label="Volume"
                     min="0"
@@ -1615,7 +1673,7 @@ export default function GlobalPlayer({
                 </div>
 
                 {/* Fullscreen Expand */}
-                <button onClick={() => setIsFullScreen(true)} className="text-zinc-500 hover:text-white p-1" title="Full Screen">
+                <button onClick={openFullPlayer} className="text-zinc-400 hover:text-white p-1" title="Full screen" aria-label="Open full-screen player">
                   ⛶
                 </button>
               </div>
@@ -1623,60 +1681,19 @@ export default function GlobalPlayer({
           </>
         )}
       </div>
-        {/* Up Next Queue Panel */}
-      {showQueue && (
-        <div className="absolute bottom-24 right-4 md:right-8 w-80 max-w-[calc(100vw-2rem)] max-h-[60vh] overflow-y-auto bg-zinc-950/95 border border-white/10 rounded-2xl shadow-2xl p-4 z-50 animate-fade-in custom-scrollbar">
+      {/* Up next, beside the docked video so it never covers it */}
+      {showQueue && !isFullScreen && (
+        <div className={`absolute bottom-24 right-4 ${isExternal ? "md:right-[388px]" : "md:right-8"} w-80 max-w-[calc(100vw-2rem)] max-h-[60vh] overflow-y-auto bg-zinc-950/95 border border-white/10 rounded-2xl shadow-2xl p-4 z-20 animate-fade-in custom-scrollbar`}>
           <div className="flex items-center justify-between mb-4 pb-2 border-b border-white/10">
-            <h3 className="text-white font-bold text-lg">Up Next</h3>
+            <h3 className="text-white font-bold text-lg">Up next</h3>
             <button aria-label="Close queue" onClick={() => setShowQueue(false)} className="text-zinc-400 hover:text-white">✕</button>
           </div>
-          <div className="flex flex-col gap-2">
-            {queue.map((track, idx) => {
-              const isActive = idx === currentTrackIndex;
-              return (
-                <div 
-                  key={idx}
-                  onClick={() => playTrackAtIndex && playTrackAtIndex(idx)}
-                  className={`flex items-center justify-between p-2 rounded-xl group transition-colors cursor-pointer ${ isActive ? 'bg-gold-500/10 border border-gold-500/30' : 'hover:bg-white/5 border border-transparent' }`}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="relative w-10 h-10 rounded-md overflow-hidden shrink-0">
-                      <img src={track.cover_url || '/covers/calm.png'} className="w-full h-full object-cover" />
-                      {isActive && (
-                        <div className="absolute inset-0 bg-black/60 flex items-center justify-center">
-                          <div className="flex gap-0.5 items-end h-3">
-                            <div className="w-0.5 bg-gold-400 h-1 animate-[bounce_1s_infinite]"></div>
-                            <div className="w-0.5 bg-gold-400 h-3 animate-[bounce_1s_infinite_0.2s]"></div>
-                            <div className="w-0.5 bg-gold-400 h-2 animate-[bounce_1s_infinite_0.4s]"></div>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <p className={`truncate text-sm font-medium ${isActive ? 'text-gold-400' : 'text-white'}`}>
-                        {track.track_name}
-                      </p>
-                      <p className="truncate text-xs text-zinc-400">{track.artist_name}</p>
-                    </div>
-                  </div>
-                  
-                  {!isActive && removeFromQueue && (
-                    <button aria-label="Remove from queue" 
-                      onClick={(e) => { e.stopPropagation(); removeFromQueue(idx); }}
-                      className="opacity-0 group-hover:opacity-100 p-2 text-zinc-500 hover:text-red-400 transition-all shrink-0"
-                    >
-                      ✕
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+          {queueList}
         </div>
       )}
 
       {/* EQ Panel */}
-      {showEQ && (
+      {showEQ && !isExternal && (
         <div className="absolute bottom-24 right-4 md:right-32 w-80 max-w-[calc(100vw-2rem)] bg-zinc-950/95 border border-white/10 rounded-2xl shadow-2xl p-6 z-50 animate-fade-in">
           <div className="flex items-center justify-between mb-6 pb-2 border-b border-white/10">
             <h3 className="text-white font-bold text-lg">Equalizer</h3>
@@ -1705,7 +1722,7 @@ export default function GlobalPlayer({
                     className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-32 h-1 bg-transparent appearance-none cursor-pointer -rotate-90 origin-center [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:shadow-lg"
                   />
                 </div>
-                <span className="text-[11px] text-zinc-500 font-medium">
+                <span className="text-[11px] text-zinc-400 font-medium">
                   {freq >= 1000 ? `${(freq/1000).toFixed(1)}k` : freq}
                 </span>
               </div>

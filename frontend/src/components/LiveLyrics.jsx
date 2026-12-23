@@ -78,7 +78,7 @@ export default function LiveLyrics({ track, currentTime, onLineChange, onSeek })
   }
   if (lines.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center h-64 text-zinc-500 text-center" role="status">
+      <div className="flex flex-col items-center justify-center h-64 text-zinc-400 text-center" role="status">
         <div className="text-lg mb-2" aria-hidden>🎵</div>
         <div>No lyrics found for this song</div>
       </div>

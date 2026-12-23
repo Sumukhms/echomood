@@ -13,7 +13,8 @@ from flask_limiter.util import get_remote_address
 ISSUER = "echomood-api"
 AUDIENCE = "echomood-web"
 SESSION_DURATION = timedelta(hours=8)
-PUBLIC_API = {"health_check", "proxy_audio", "account.register", "account.login", "account.reset_password"}
+PUBLIC_API = {"health_check", "proxy_audio", "account.register", "account.login", "account.reset_password",
+              "operations.visit"}
 
 
 def credentials():

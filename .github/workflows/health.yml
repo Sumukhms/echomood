@@ -1,7 +1,7 @@
 name: EchoMood health
 on:
   schedule:
-    - cron: '17 */6 * * *'
+    - cron: '17 * * * *'
   workflow_dispatch:
 permissions: {}
 jobs:

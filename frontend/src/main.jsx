@@ -4,11 +4,12 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import './studio.css'
 import App from './App.jsx'
+import ErrorBoundary from './components/ErrorBoundary.jsx'
 
 monitor();
 createRoot(document.getElementById('root'), {onUncaughtError: () => report('render')}).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary><App /></ErrorBoundary>
   </StrictMode>,
 )
 

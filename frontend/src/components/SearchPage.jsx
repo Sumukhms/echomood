@@ -43,18 +43,18 @@ export default function SearchPage({ username, onPlayTrack, onStartMoodRadio, ra
               </button>
             ))}
           </div>
-          <p className="text-xs text-zinc-500 mt-3">Tap a mood to start an endless radio.</p>
+          <p className="text-xs text-zinc-400 mt-3">Tap a mood to start an endless radio.</p>
         </section>
       ) : failed ? (
         <div className="py-16 text-center">
           <h3 className="section-title mb-2">Search isn't working right now</h3>
-          <p className="text-zinc-500 text-sm mb-5">Check your connection, or the server may be waking up.</p>
+          <p className="text-zinc-400 text-sm mb-5">Check your connection, or the server may be waking up.</p>
           <button onClick={() => setRetryKey((k) => k + 1)} className="btn-secondary">Try again</button>
         </div>
       ) : results.length === 0 ? (
         <div className="py-16 text-center">
           <h3 className="section-title mb-2">No results for "{query}"</h3>
-          <p className="text-zinc-500 text-sm">Check the spelling, or try an artist, song or language.</p>
+          <p className="text-zinc-400 text-sm">Check the spelling, or try an artist, song or language.</p>
         </div>
       ) : (
         <section>

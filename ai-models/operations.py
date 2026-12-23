@@ -36,6 +36,16 @@ def is_admin(db, username, account=None, cached=False):
     return result
 
 
+def tally(db, name):
+    """Count an event for the day with nothing about who did it."""
+    now = datetime.utcnow()
+    try:
+        db["event_daily"].update_one({"_id": now.date().isoformat() + " " + name},
+                                     {"$inc": {"count": 1}, "$set": {"at": now, "name": name}}, upsert=True)
+    except PyMongoError:
+        pass  # counting must never get in the way
+
+
 def server_checks(db):
     """What the owner can't see from outside: database size and whose address the limits count."""
     try:
@@ -55,7 +65,7 @@ def operations(db, catalog, limiter):
     daily = db["usage_daily"]
     faults = db["error_daily"]
     if isinstance(db, Database):
-        for collection in (daily, faults, db.catalog_samples):
+        for collection in (daily, faults, db.catalog_samples, db.event_daily):
             collection.create_index("at", expireAfterSeconds=35 * 86400)
 
     def fault(kind):
@@ -65,12 +75,22 @@ def operations(db, catalog, limiter):
 
     @api.after_app_request
     def server_errors(response):
-        if response.status_code >= 500:
+        if response.status_code >= 500 and request.endpoint != "health_check":
             try:
                 fault("server / " + (request.endpoint or "unknown") + " / " + str(response.status_code))
             except PyMongoError:
                 pass
         return response
+
+    @api.post("/usage/visit")
+    @limiter.limit("60 per hour", exempt_when=lambda: request.method == "OPTIONS")
+    def visit():
+        """Signed-out visitors: a bare daily count of sign-in screens and shared links opened."""
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or data.get("kind") not in ("door", "link"):
+            return jsonify(message="Invalid event"), 400
+        tally(db, data["kind"])
+        return "", 204
 
     @api.post("/usage")
     @limiter.limit("240 per minute", key_func=lambda: g.username, exempt_when=lambda: request.method == "OPTIONS")
@@ -103,6 +123,8 @@ def operations(db, catalog, limiter):
                 language = next(iter((song or {}).get("languages") or []), None)
             if language in LANGUAGES:
                 increment["languages."+language] = 1
+            db.users.update_one({"username": g.username, "first_play": {"$exists": False},
+                                 "created_at": {"$gte": now - timedelta(days=1)}}, {"$set": {"first_play": now}})
         daily.update_one({"_id": now.date().isoformat()+visitor}, {
             "$setOnInsert": {"at": now, "visitor": visitor}, "$inc": increment}, upsert=True)
         return "", 204
@@ -130,6 +152,10 @@ def operations(db, catalog, limiter):
             languages.update(row.get("languages", {}))
         for row in faults.find({"at": {"$gte": week}}):
             errors[row["kind"]] += row["count"]
+        events = Counter()
+        for row in db.event_daily.find({"at": {"$gte": week}}):
+            events[row["name"]] += row["count"]
+        new_accounts = {"created_at": {"$gte": week}}
         # Count each rated mix once even when several songs were rated together.
         ratings = {}
         for row in db.listening.find({"at": {"$gte": week}, "rating": {"$in": ["better","same","worse"]}, "track.mix_id": {"$exists": True}},
@@ -145,7 +171,9 @@ def operations(db, catalog, limiter):
             samples=totals["samples"], moods=moods.most_common(6), languages=languages.most_common(6),
             errors=errors.most_common(12), ratings=Counter(ratings.values()), size=size,
             growth=size-sizes[0] if sizes else None, removed=sum(s.get("removed", 0) for s in samples),
-            server=server_checks(db),
+            server=server_checks(db), events=events,
+            signups=db.users.count_documents(new_accounts),
+            firstPlays=db.users.count_documents({**new_accounts, "first_play": {"$exists": True}}),
             searches=budget.get("count", 0), reads=budget.get("list_units", 0))
 
     return api

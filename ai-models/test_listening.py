@@ -35,6 +35,21 @@ class ListeningTests(unittest.TestCase):
             g.username = request.headers.get("User", "alice")
 
         self.client = app.test_client()
+        self.months = manager.db.monthly_listening
+
+    def test_monthly_totals(self):
+        api = "/api/listening/"
+        track = self.client.post(api+"dj", json={"text": "calm Tamil"}).json["tracks"][0]
+        for event in ("event-one", "event-one", "event-two"):
+            self.client.post(api+"play", json={"event": event, "track": track})
+        for rating in ("same", "better", "better"):
+            self.client.post(api+"outcome", json={"mix_id": track["mix_id"], "rating": rating})
+        row = self.months.find_one()
+        self.assertEqual((row["plays"], row["moods"], row["ratings"]), (2, {"calm": 2}, {"same": 0, "better": 1}))
+        self.client.delete(api+"history", headers={"User": "bob"})
+        self.assertEqual(self.months.count_documents({}), 1)
+        self.client.delete(api+"history")
+        self.assertEqual(self.months.count_documents({}), 0)
 
     @patch("regional_catalog.youtube_page", return_value={"items": []})
     def test_extra_search_keeps_regular_rotation(self, page):

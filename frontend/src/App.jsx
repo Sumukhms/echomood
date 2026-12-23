@@ -50,7 +50,8 @@ const getMoodBackground = (mood) => {
 };
 
 const Admin = lazy(() => import("./components/Admin"));
-import { report } from "./usage";
+import ErrorBoundary from "./components/ErrorBoundary";
+import { countVisit, djVoiceOn, report } from "./usage";
 
 export default function App() {
   const [initialFeed, setInitialFeed] = useState(null);
@@ -60,7 +61,6 @@ export default function App() {
   const [detectedMood, setDetectedMood] = useState(null);
   const [aiExplanation, setAiExplanation] = useState(null);
   const [activeTab, setActiveTab] = useState("home");
-  const [isDjVoiceEnabled] = useState(true);
   
   const [userProfile, setUserProfile] = useState(null);
   // False until we know whether this user still needs onboarding (avoids flashing it)
@@ -173,6 +173,7 @@ export default function App() {
   // Remove ?play= from the address bar once read, so a reload doesn't replay it
   useEffect(() => {
     if (new URLSearchParams(window.location.search).has("play")) {
+      countVisit("link");
       window.history.replaceState({}, document.title, window.location.pathname);
     }
   }, []);
@@ -321,7 +322,7 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (aiExplanation && isDjVoiceEnabled && "speechSynthesis" in window) {
+    if (aiExplanation && djVoiceOn(currentUser?.username) && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(aiExplanation);
       
@@ -338,7 +339,7 @@ export default function App() {
       utterance.rate = savedRate;
       window.speechSynthesis.speak(utterance);
     }
-  }, [aiExplanation, isDjVoiceEnabled, currentUser]);
+  }, [aiExplanation, currentUser]);
 
   // Party sync polling (every 4s) – must be before early return to preserve hook order
   useEffect(() => {
@@ -421,17 +422,21 @@ export default function App() {
   };
 
   // One-tap mood radio, shared by Home chips, Search tiles and "Your vibe lately"
-  const startMoodRadio = async (mood) => {
+  const startMoodRadio = async (mood, { checkIn = false } = {}) => {
     if (radioLoadingMood) return;
     setRadioLoadingMood(mood);
     try {
       const res = await axios.post("http://localhost:5000/api/radio/next", {
         username: currentUser?.username,
         seed_mood: mood,
+        check_in: checkIn, // a mood tapped on Home also goes in the Journal
       });
+      if (checkIn) window.dispatchEvent(new Event("moodLogged"));
       if (res.data?.success && res.data.tracks?.length > 0) {
         playTrack(res.data.tracks, 0, { isEndless: true, seedMood: mood });
         setDetectedMood(mood);
+      } else {
+        toast.error("No songs came back for that mood. Try another one.");
       }
     } catch (err) {
       console.error(`Failed to start ${mood} radio`, err);
@@ -772,7 +777,7 @@ export default function App() {
                   <div className="relative">
                     <div className="flex gap-2 relative">
                       <div className="absolute inset-y-0 left-4 flex items-center pointer-events-none">
-                        <svg className="w-5 h-5 text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
+                        <svg className="w-5 h-5 text-zinc-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
                       </div>
                       <input
                         type="text"
@@ -851,8 +856,8 @@ export default function App() {
                       </div>
                     ) : (
                       <div className="text-center py-10">
-                        <p className="text-zinc-500 text-sm font-medium">No songs requested yet.</p>
-                        <p className="text-zinc-600 text-xs mt-1">Search for a song above to add it!</p>
+                        <p className="text-zinc-400 text-sm font-medium">No songs requested yet.</p>
+                        <p className="text-zinc-400 text-xs mt-1">Search for a song above to add it!</p>
                       </div>
                     )}
                   </div>
@@ -872,14 +877,14 @@ export default function App() {
                       {partyMessages.length === 0 ? (
                         <div className="m-auto text-center">
                           <span className="text-3xl mb-2 block">💬</span>
-                          <p className="text-xs text-zinc-500">Say hi to the party!</p>
+                          <p className="text-xs text-zinc-400">Say hi to the party!</p>
                         </div>
                       ) : (
                         partyMessages.map((msg, idx) => {
                           const isMe = msg.username === currentUser?.username;
                           return (
                             <div key={idx} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
-                              <span className="text-[11px] text-zinc-500 mb-0.5 px-1">{msg.username}</span>
+                              <span className="text-[11px] text-zinc-400 mb-0.5 px-1">{msg.username}</span>
                               <div className={`px-3 py-2 rounded-2xl max-w-[85%] text-sm ${isMe ? 'bg-gold-500 text-black rounded-tr-sm' : 'bg-white/10 text-zinc-200 rounded-tl-sm'}`}>
                                 {msg.text}
                               </div>
@@ -1008,10 +1013,11 @@ export default function App() {
               </div>
             </div>
 
-            {activeTab === "admin" && adminUser === currentUser.username && <Suspense fallback={<p role="status">Loading...</p>}><Admin /></Suspense>}
+            {/* Each page has its own ErrorBoundary: one breaking must not stop the music or the others */}
+            {activeTab === "admin" && adminUser === currentUser.username && <ErrorBoundary compact><Suspense fallback={<p role="status">Loading...</p>}><Admin /></Suspense></ErrorBoundary>}
             {/* Panels stay mounted so each keeps its state when you switch */}
             <div className={activeTab === "home" ? "block" : "hidden"}>
-              <Home initialFeed={initialFeed}
+              <ErrorBoundary compact><Home initialFeed={initialFeed}
                 currentUser={currentUser}
                 userProfile={userProfile}
                 onPlayTrack={handlePlay}
@@ -1023,38 +1029,38 @@ export default function App() {
                 onTuneMix={tuneMix}
                 tuneTargets={tuneTargets}
                 tuneLoading={!!radioLoadingMood}
-              />
+              /></ErrorBoundary>
             </div>
 
             {visited.search && <div className={activeTab === "search" ? "block" : "hidden"}>
-              <Suspense fallback={<p role="status">Loading...</p>}><SearchPage
+              <ErrorBoundary compact><Suspense fallback={<p role="status">Loading...</p>}><SearchPage
                 username={currentUser.username}
                 onPlayTrack={handlePlay}
                 onStartMoodRadio={startMoodRadio}
                 radioLoadingMood={radioLoadingMood}
                 currentTrack={currentTrack}
-              /></Suspense>
+              /></Suspense></ErrorBoundary>
             </div>}
 
             <div className={activeTab === "library" ? "block" : "hidden"}>
-              <Library enabled={!!visited.library} currentUser={currentUser} onPlayTrack={handlePlay} />
+              <ErrorBoundary compact><Library enabled={!!visited.library} currentUser={currentUser} onPlayTrack={handlePlay} /></ErrorBoundary>
             </div>
 
             {visited.journal && <div className={activeTab === "journal" ? "block" : "hidden"}>
-              <Suspense fallback={<p role="status">Loading...</p>}><Journal
+              <ErrorBoundary compact><Suspense fallback={<p role="status">Loading...</p>}><Journal
                 username={currentUser.username}
                 onPlayTrack={handlePlay}
                 onStartMoodRadio={startMoodRadio}
                 radioLoadingMood={radioLoadingMood}
-              /></Suspense>
+              /></Suspense></ErrorBoundary>
             </div>}
 
             {visited.community && <div className={activeTab === "community" ? "block" : "hidden"}>
-              <Suspense fallback={<p role="status">Loading...</p>}><Community username={currentUser.username} onPlayTrack={handlePlay} /></Suspense>
+              <ErrorBoundary compact><Suspense fallback={<p role="status">Loading...</p>}><Community username={currentUser.username} onPlayTrack={handlePlay} /></Suspense></ErrorBoundary>
             </div>}
 
             {visited.profile && <div className={activeTab === "profile" ? "block" : "hidden"}>
-              <Suspense fallback={<p role="status">Loading...</p>}><Profile username={currentUser.username} userProfile={userProfile} onProfileUpdate={(p) => { setInitialFeed(null); setUserProfile({...p, is_public: userProfile?.is_public}); }} onLogout={handleLogout} onOpenCommunity={() => navigate("community")} /></Suspense>
+              <ErrorBoundary compact><Suspense fallback={<p role="status">Loading...</p>}><Profile username={currentUser.username} userProfile={userProfile} onProfileUpdate={(p) => { setInitialFeed(null); setUserProfile({...p, is_public: userProfile?.is_public}); }} onLogout={handleLogout} onOpenCommunity={() => navigate("community")} /></Suspense></ErrorBoundary>
             </div>}
           </main>
         </div>

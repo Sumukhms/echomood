@@ -147,7 +147,7 @@ export default function Sidebar({ username, activeTab, onNavigate, onSelectPlayl
                     }`}
                   >
                     <span className="truncate flex-1">{p.name}</span>
-                    <span className="text-[10px] text-zinc-600 ml-2">📌</span>
+                    <span className="text-[10px] text-zinc-400 ml-2">📌</span>
                   </button>
                 ))}
               </div>
@@ -170,7 +170,7 @@ export default function Sidebar({ username, activeTab, onNavigate, onSelectPlayl
                     >
                       {p.name}
                       {p.tracks?.length > 0 && (
-                        <span className="ml-1 text-[10px] text-zinc-600">
+                        <span className="ml-1 text-[10px] text-zinc-400">
                           ({p.tracks.length})
                         </span>
                       )}

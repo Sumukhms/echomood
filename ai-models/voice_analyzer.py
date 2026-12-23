@@ -3,6 +3,8 @@ import shutil
 import speech_recognition as sr
 from pydub import AudioSegment
 
+from support import needs_support
+
 
 MAX_SECONDS = 20  # the app records 8 seconds; never decode or send more than this
 
@@ -55,6 +57,9 @@ class VoiceEmotionAnalyzer:
     # ── internal ──────────────────────────────────────────────────────────────
 
     def _analyze_transcription(self, transcription):
+        if needs_support(transcription):
+            return "support"  # say nothing in the logs
+
         words = set(transcription.lower().split())
 
         if words & self.nsfw_blacklist:
@@ -84,7 +89,7 @@ class VoiceEmotionAnalyzer:
         return self._analyze_transcription(text)
 
     def analyze_file(self, file_path: str) -> str | None:
-        """Mood heard in the recording, "blocked", or None when it can't be told."""
+        """Mood heard in the recording, "blocked", "support", or None when it can't be told."""
         print(f"\n[Voice] Processing audio: {file_path}")
         wav_path = file_path.replace(".webm", ".wav")
 

@@ -3,7 +3,31 @@ import axios from "axios";
 import Webcam from "react-webcam";
 
 const MAX_RECORD_MS = 8000;
-const CAMERA_COUNTDOWN = 3;
+
+// What happens to a recording or photo, shown once before the first use of each
+const NOTICES = {
+  voice: {
+    title: "Use your voice?",
+    points: [
+      "EchoMood records up to 8 seconds after you tap the mic.",
+      "The recording goes to our server, then to Google to turn it into text.",
+      "We delete our copy straight away. Only the mood is saved, in your Journal.",
+      "It understands English mood words for now.",
+    ],
+    accept: "Turn on the mic",
+  },
+  camera: {
+    title: "Use your camera?",
+    points: [
+      "Nothing is taken until you press the button.",
+      "One photo goes to our server, which reads your expression itself.",
+      "The photo is never saved. Only the mood is saved, in your Journal.",
+      "It's a guess, and it can be wrong.",
+    ],
+    accept: "Turn on the camera",
+  },
+};
+const noticeKey = (kind) => `echomood_notice_${kind}`;
 
 function dataUrlToBlob(dataUrl) {
   const [header, base64] = dataUrl.split(",");
@@ -25,7 +49,9 @@ export default function MoodBar({ userProfile, username, onResult }) {
   const [status, setStatus] = useState("");
   const [isRecording, setIsRecording] = useState(false);
   const [cameraOn, setCameraOn] = useState(false);
-  const [countdown, setCountdown] = useState(null);
+  const [cameraReady, setCameraReady] = useState(false);
+  const [notice, setNotice] = useState(null); // "voice" | "camera" while explaining it
+  const [support, setSupport] = useState("");
 
   const recorderRef = useRef(null);
   const chunksRef = useRef([]);
@@ -35,6 +61,12 @@ export default function MoodBar({ userProfile, username, onResult }) {
   const languages = userProfile?.languages?.length ? userProfile.languages : ["Hindi"];
 
   const finish = (data, source) => {
+    if (data?.support) {
+      setStatus("");
+      setText("");
+      setSupport(data.message);
+      return;
+    }
     const mood = data?.detected_mood;
     const tracks = data?.tracks || [];
     if (!mood || mood === "CONTENT BLOCKED") {
@@ -61,6 +93,7 @@ export default function MoodBar({ userProfile, username, onResult }) {
     const clean = text.trim();
     if (!clean || busy) return;
     setBusy(true);
+    setSupport("");
     setStatus("Reading your mood…");
     try {
       const res = await axios.post("http://localhost:5000/api/listening/dj", {
@@ -69,7 +102,8 @@ export default function MoodBar({ userProfile, username, onResult }) {
       setConversation({ request: clean, context: res.data.context, urls: res.data.tracks.map(t => t.file_url) });
       finish(res.data, "text");
     } catch (err) {
-      if (err.response?.data?.message) setStatus(err.response.data.message);
+      if (err.response?.data?.support) finish(err.response.data);
+      else if (err.response?.data?.message) setStatus(err.response.data.message);
       else fail(err);
     } finally {
       setBusy(false);
@@ -87,11 +121,14 @@ export default function MoodBar({ userProfile, username, onResult }) {
     setIsRecording(false);
   };
 
-  const toggleRecording = async () => {
-    if (isRecording) {
-      stopRecording();
-      return;
-    }
+  const toggleRecording = () => {
+    if (isRecording) stopRecording();
+    else if (localStorage.getItem(noticeKey("voice"))) startRecording();
+    else setNotice("voice");
+  };
+
+  const startRecording = async () => {
+    setSupport("");
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const rec = new MediaRecorder(stream);
@@ -126,10 +163,9 @@ export default function MoodBar({ userProfile, username, onResult }) {
     }
   };
 
-  // ── Camera: opens, counts down, captures automatically ────────────────
+  // ── Camera: opens a preview; the photo is only taken when the button is pressed ──
   const captureFace = async () => {
     const shot = webcamRef.current?.getScreenshot();
-    setCountdown(null);
     if (!shot) {
       setStatus("Camera wasn't ready. Tap the camera to try again.");
       setCameraOn(false);
@@ -154,17 +190,6 @@ export default function MoodBar({ userProfile, username, onResult }) {
     }
   };
 
-  useEffect(() => {
-    if (countdown === null) return;
-    // Tick down once a second; on the last tick, take the picture
-    const t = setTimeout(() => {
-      if (countdown <= 1) captureFace();
-      else setCountdown((c) => c - 1);
-    }, 1000);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [countdown]);
-
   // Stop the mic if the component unmounts mid-recording
   useEffect(() => () => {
     clearTimeout(stopTimerRef.current);
@@ -172,15 +197,26 @@ export default function MoodBar({ userProfile, username, onResult }) {
     if (rec && rec.state !== "inactive") rec.stream.getTracks().forEach((t) => t.stop());
   }, []);
 
+  const openCamera = () => {
+    setSupport("");
+    setCameraReady(false);
+    setCameraOn(true);
+    setStatus("Look at the camera, then press Take photo.");
+  };
+
   const toggleCamera = () => {
     if (cameraOn) {
       setCameraOn(false);
-      setCountdown(null);
       setStatus("");
-    } else {
-      setCameraOn(true);
-      setStatus("Look at the camera…");
-    }
+    } else if (localStorage.getItem(noticeKey("camera"))) openCamera();
+    else setNotice("camera");
+  };
+
+  const acceptNotice = () => {
+    localStorage.setItem(noticeKey(notice), "1");
+    setNotice(null);
+    if (notice === "voice") startRecording();
+    else openCamera();
   };
 
   const iconBtn = "w-10 h-10 sm:w-11 sm:h-11 shrink-0 flex items-center justify-center rounded-full transition-all disabled:opacity-40";
@@ -198,7 +234,7 @@ export default function MoodBar({ userProfile, username, onResult }) {
           disabled={busy || isRecording}
           aria-label="Ask your DJ"
           placeholder={conversation ? "Try “make it happier” or “switch to Tamil”" : "Play Kannada songs for a late-night drive"}
-          className="flex-1 min-w-0 bg-transparent py-2 text-sm sm:text-base text-white placeholder:text-zinc-500 focus:outline-none"
+          className="flex-1 min-w-0 bg-transparent py-2 text-sm sm:text-base text-white placeholder:text-zinc-400 focus:outline-none"
         />
         {text.trim() ? (
           <button type="submit" disabled={busy} className={`${iconBtn} bg-gold-500 text-black hover:bg-gold-400`} title="Play my mood">
@@ -209,7 +245,7 @@ export default function MoodBar({ userProfile, username, onResult }) {
             <button
               type="button"
               onClick={toggleRecording}
-              disabled={busy || cameraOn}
+              disabled={busy || cameraOn || !!notice}
               className={`${iconBtn} ${isRecording ? "bg-red-500 text-white animate-pulse" : "bg-white/10 text-white hover:bg-white/20"}`}
               title={isRecording ? "Stop and play" : "Tell the DJ with your voice"} aria-label={isRecording ? "Stop and play" : "Tell the DJ with your voice"}
             >
@@ -218,7 +254,7 @@ export default function MoodBar({ userProfile, username, onResult }) {
             <button
               type="button"
               onClick={toggleCamera}
-              disabled={busy || isRecording}
+              disabled={busy || isRecording || !!notice}
               className={`${iconBtn} ${cameraOn ? "bg-gold-500 text-black" : "bg-white/10 text-white hover:bg-white/20"}`}
               title={cameraOn ? "Cancel" : "Let the DJ read your expression"} aria-label={cameraOn ? "Cancel" : "Let the DJ read your expression"}
             >
@@ -234,6 +270,29 @@ export default function MoodBar({ userProfile, username, onResult }) {
           <button className="text-gold-400" onClick={() => { setConversation(null); setStatus(""); }}>Start over</button>
         </div>
       )}
+      {notice && (
+        <div role="group" aria-labelledby="notice-title" className="card mt-3 p-4 sm:p-5 text-sm animate-fade-in">
+          <h2 id="notice-title" className="font-semibold text-white">{NOTICES[notice].title}</h2>
+          <ul className="mt-2 space-y-1 list-disc pl-5 text-zinc-300">
+            {NOTICES[notice].points.map((point) => <li key={point}>{point}</li>)}
+          </ul>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button type="button" autoFocus onClick={acceptNotice} className="btn-primary px-4 py-2">{NOTICES[notice].accept}</button>
+            <button type="button" onClick={() => { setNotice(null); setStatus("No problem. Type how you feel, or pick a mood below."); }} className="btn-secondary px-4 py-2">Not now</button>
+          </div>
+        </div>
+      )}
+      {support && (
+        <div role="alert" className="card mt-3 p-4 sm:p-5 text-sm animate-fade-in">
+          <p className="text-white leading-relaxed">{support}</p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <a href="tel:14416" className="btn-primary px-4 py-2">Call 14416</a>
+            <a href="tel:112" className="btn-secondary px-4 py-2">Emergency 112</a>
+            <button type="button" onClick={() => setSupport("")} className="btn-ghost px-4 py-2">Close</button>
+          </div>
+          <p className="meta mt-3">EchoMood doesn&apos;t save what you wrote or said.</p>
+        </div>
+      )}
       {cameraOn && (
         <div className="relative mt-3 w-full max-w-sm mx-auto overflow-hidden rounded-2xl border border-gold-500/30 bg-black animate-fade-in">
           <Webcam
@@ -242,23 +301,22 @@ export default function MoodBar({ userProfile, username, onResult }) {
             mirrored
             screenshotFormat="image/jpeg"
             videoConstraints={{ facingMode: "user" }}
-            onUserMedia={() => setCountdown(CAMERA_COUNTDOWN)}
+            onUserMedia={() => setCameraReady(true)}
             onUserMediaError={() => {
               setCameraOn(false);
               setStatus("Allow camera access to use this.");
             }}
             className="w-full aspect-video object-cover"
           />
-          {countdown !== null && countdown > 0 && (
-            <div className="absolute inset-0 flex items-center justify-center bg-black/20">
-              <span className="text-6xl font-black text-white drop-shadow-lg">{countdown}</span>
-            </div>
-          )}
+          <button type="button" onClick={captureFace} disabled={!cameraReady}
+            className="btn-primary absolute bottom-3 left-1/2 -translate-x-1/2 px-5 py-2 shadow-lg">
+            Take photo
+          </button>
         </div>
       )}
 
       {(status || busy) && (
-        <p className={`mt-2 px-4 text-xs ${isRecording ? "text-red-400" : "text-zinc-400"} flex items-center gap-2`}>
+        <p role="status" className={`mt-2 px-4 text-xs ${isRecording ? "text-red-400" : "text-zinc-400"} flex items-center gap-2`}>
           {busy && <span className="w-3 h-3 border-2 border-gold-500 border-t-transparent rounded-full animate-spin" />}
           {status}
         </p>

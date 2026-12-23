@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import axios from "axios";
 import { saveSession } from "../api";
+import { countVisit } from "../usage";
 
 export default function AuthScreen({ setAuth }) {
   const [mode, setMode] = useState("login");
@@ -13,6 +14,8 @@ export default function AuthScreen({ setAuth }) {
   const [message, setMessage] = useState("");
 
   const [showPassword, setShowPassword] = useState(false);
+
+  useEffect(() => countVisit("door"), []);
 
   const submitLabel = mode === "login" ? "Log in" : mode === "register" ? "Create account" : "Reset password";
   const endpoint = mode === "login" ? "/api/auth/login" : mode === "register" ? "/api/auth/register" : "/api/auth/reset_password";

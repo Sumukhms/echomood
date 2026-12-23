@@ -4,7 +4,7 @@ import TrackRow from "./TrackRow";
 import useFavorites from "../hooks/useFavorites";
 import { MOODS, getVibeGradient } from "./moods";
 
-const SOURCE_LABEL = { text: "Typed", voice: "Voice", face: "Camera" };
+const SOURCE_LABEL = { text: "Typed", voice: "Voice", face: "Camera", tap: "Tapped" };
 const moodLabel = (id) => MOODS.find((m) => m.id === id)?.label || (id ? id[0].toUpperCase() + id.slice(1) : "");
 const moodEmoji = (id) => MOODS.find((m) => m.id === id)?.emoji || "🎵";
 
@@ -179,7 +179,7 @@ export default function Journal({ username, onPlayTrack, onStartMoodRadio, radio
               <span className="flex-1 h-2 rounded-full bg-white/10 overflow-hidden">
                 <span className="block h-full rounded-full" style={{ width: `${pct}%`, background: getVibeGradient(mood) }} />
               </span>
-              <span className="w-9 text-right text-zinc-500">{pct}%</span>
+              <span className="w-9 text-right text-zinc-400">{pct}%</span>
             </button>
           ))}
         </div>
@@ -190,7 +190,7 @@ export default function Journal({ username, onPlayTrack, onStartMoodRadio, radio
         <div className="flex items-end justify-between gap-3 mb-3">
           <div>
             <h2 className="section-title">When you feel {moodLabel(shownMood).toLowerCase()}</h2>
-            <p className="text-xs text-zinc-500">Songs you liked with this mood</p>
+            <p className="text-xs text-zinc-400">Songs you liked with this mood</p>
           </div>
           <button
             onClick={() => onStartMoodRadio?.(shownMood)}
@@ -201,7 +201,7 @@ export default function Journal({ username, onPlayTrack, onStartMoodRadio, radio
           </button>
         </div>
         {likedFor.length === 0 ? (
-          <p className="text-sm text-zinc-500 rounded-xl border border-dashed border-white/10 p-5">
+          <p className="text-sm text-zinc-400 rounded-xl border border-dashed border-white/10 p-5">
             No liked songs for this mood yet. Tap the heart on songs you enjoy while this mood is playing.
           </p>
         ) : (
@@ -227,7 +227,7 @@ export default function Journal({ username, onPlayTrack, onStartMoodRadio, radio
         <div className="space-y-5">
           {timeline.map((group) => (
             <div key={group.key}>
-              <p className="text-xs font-semibold uppercase tracking-widest text-zinc-500 mb-2">{dayHeading(group.date, now)}</p>
+              <p className="text-xs font-semibold uppercase tracking-widest text-zinc-400 mb-2">{dayHeading(group.date, now)}</p>
               <div className="space-y-1.5">
                 {group.items.map((e, i) => (
                   <div key={i} className="card flex items-center gap-3 rounded-xl px-3 py-2.5">
@@ -236,7 +236,7 @@ export default function Journal({ username, onPlayTrack, onStartMoodRadio, radio
                     </span>
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium text-white">{moodLabel(e.mood)}</p>
-                      <p className="text-xs text-zinc-500">
+                      <p className="text-xs text-zinc-400">
                         {e.date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
                         {SOURCE_LABEL[e.source] ? ` · ${SOURCE_LABEL[e.source]}` : ""}
                       </p>
