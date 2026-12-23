@@ -7,6 +7,7 @@ export default function VaultUpload({ username }) {
   const [trackName, setTrackName] = useState("");
   const [artistName, setArtistName] = useState("");
   const [moods, setMoods] = useState("");
+  const [rights, setRights] = useState(false);
   const [status, setStatus] = useState("idle"); // idle, uploading, success, error
   const [detectedMoods, setDetectedMoods] = useState([]);
 
@@ -26,6 +27,7 @@ export default function VaultUpload({ username }) {
     formData.append("artist_name", artistName);
     formData.append("moods", moods); // e.g., "energetic, party"
     formData.append("username", username);
+    formData.append("rights", rights ? "yes" : "");
 
     try {
       const res = await axios.post("http://localhost:5000/api/vault/upload", formData, {
@@ -45,6 +47,7 @@ export default function VaultUpload({ username }) {
         setArtistName("");
         setMoods("");
         setDetectedMoods([]);
+        setRights(false);
       }, 4000);
     } catch (error) {
       const message = error.response?.status === 413
@@ -120,6 +123,11 @@ export default function VaultUpload({ username }) {
             placeholder="e.g. nostalgic, calm, energetic"
           />
         </div>
+
+        <label className="flex items-start gap-3 text-sm text-zinc-300">
+          <input type="checkbox" required checked={rights} onChange={(e) => setRights(e.target.checked)} className="mt-1 accent-gold-500" />
+          <span>I made this audio, or I have the right to use it here.</span>
+        </label>
 
         <button
           type="submit"

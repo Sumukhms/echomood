@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import axios from "axios";
 import { toast } from "../toast";
 
-export default function Community({ username, onPlayTrack }) {
+export default function Community({ username, onPlayTrack, onMoodMatch }) {
   const [users, setUsers] = useState([]);
   const [selectedUser, setSelectedUser] = useState(null);
   const [userProfile, setUserProfile] = useState(null);
@@ -45,9 +45,7 @@ export default function Community({ username, onPlayTrack }) {
     setUserProfile(null);
   };
 
-  const [isBlending, setIsBlending] = useState(false);
-
-  const handleSaveBlendedPlaylist = async () => {
+  const savePlaylist = async () => {
     if (!username || !activePlaylist) return;
     setIsSaving(true);
     try {
@@ -61,40 +59,15 @@ export default function Community({ username, onPlayTrack }) {
       window.dispatchEvent(new Event("libraryUpdate"));
       setActivePlaylist(prev => ({ ...prev, isSaved: true }));
     } catch (err) {
-      console.error("Save blended playlist failed:", err);
-      toast.error("Couldn't save the blend.");
+      console.error("Save playlist failed:", err);
+      toast.error("Couldn't save the playlist.");
     } finally {
       setIsSaving(false);
     }
   };
 
-  const handleBlend = async () => {
-    setIsBlending(true);
-    try {
-      const res = await axios.get(`http://localhost:5000/api/community/blend?user2=${encodeURIComponent(selectedUser)}`);
-      if (res.data?.success && res.data.tracks?.length > 0) {
-        onPlayTrack(res.data.tracks[0], res.data.tracks);
-        setActivePlaylist({
-          name: `Blend: ${username} + ${selectedUser}`,
-          description: `A unique mix blending your vibes with ${selectedUser}'s.`,
-          tracks: res.data.tracks,
-          isBlend: true,
-          isSaved: false
-        });
-      } else {
-        toast("Not enough listening data to blend yet. Try again after a few mood check-ins.");
-      }
-    } catch (err) {
-      console.error("Blend failed:", err);
-      toast.error("Couldn't create a blend right now.");
-      toast.error("Couldn't create a blend right now.");
-    } finally {
-      setIsBlending(false);
-    }
-  };
-
   if (activePlaylist) {
-    const { name, description, tracks, isSaved, isBlend } = activePlaylist;
+    const { name, description, tracks, isSaved } = activePlaylist;
     const coverImage = tracks?.find(t => t.cover_url)?.cover_url;
 
     return (
@@ -115,7 +88,7 @@ export default function Community({ username, onPlayTrack }) {
             )}
           </div>
           <div className="flex flex-col items-center md:items-start w-full">
-            <p className="text-xs text-gold-400 block mb-2 font-bold">{isBlend ? 'Community Blend' : 'Shared Playlist'}</p>
+            <p className="text-xs text-gold-400 block mb-2 font-bold">Shared Playlist</p>
             <h1 className="text-2xl sm:text-4xl md:text-5xl lg:text-7xl font-black text-white tracking-tighter mb-4">{name}</h1>
             <p className="text-zinc-400 text-sm">{description}</p>
             <p className="text-zinc-400 text-xs mt-2 font-bold">
@@ -141,7 +114,7 @@ export default function Community({ username, onPlayTrack }) {
             </button>
           ) : (
             <button 
-              onClick={handleSaveBlendedPlaylist}
+              onClick={savePlaylist}
               disabled={isSaving}
               className="px-4 py-3 sm:px-6 sm:py-3 rounded-full bg-white/10 text-white hover:bg-white/20 transition-all text-xs sm:text-sm font-medium tracking-wide border border-white/10 disabled:opacity-50 shrink-0"
             >
@@ -200,17 +173,8 @@ export default function Community({ username, onPlayTrack }) {
                   <span key={v} className="px-2 py-1 text-[11px] bg-white/10 rounded border border-white/5 text-gold-300">{v}</span>
                 ))}
               </div>
-              <button
-                onClick={handleBlend}
-                disabled={isBlending}
-                className="px-6 py-2 bg-gradient-to-r from-purple-600 to-pink-600 rounded-full font-bold text-sm tracking-wide shadow-lg hover:scale-105 transition-transform disabled:opacity-50 disabled:hover:scale-100 flex items-center justify-center gap-2 mx-auto"
-              >
-                {isBlending ? (
-                  <span className="animate-pulse">✨ Mixing your vibes...</span>
-                ) : (
-                  <span>🪄 Blend Tastes</span>
-                )}
-              </button>
+              <button type="button" onClick={onMoodMatch} className="btn-primary px-5 py-2.5 mx-auto">Start a Mood Match</button>
+              <p className="meta mt-2">You get a link to send to {selectedUser}. Both of you choose what to share.</p>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-8">

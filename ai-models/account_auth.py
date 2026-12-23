@@ -14,7 +14,8 @@ ISSUER = "echomood-api"
 AUDIENCE = "echomood-web"
 SESSION_DURATION = timedelta(hours=8)
 PUBLIC_API = {"health_check", "proxy_audio", "account.register", "account.login", "account.reset_password",
-              "operations.visit", "account.refresh", "account.logout", "guest.mix", "guest.shared"}
+              "operations.visit", "account.refresh", "account.logout", "guest.mix", "guest.shared",
+              "match.show", "match.answer"}
 TERMS_VERSION = "2026-12"  # change when the terms or privacy page change in a way people must accept
 
 

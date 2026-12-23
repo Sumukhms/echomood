@@ -3,6 +3,7 @@ import SearchBar from "./SearchBar";
 import TrackRow from "./TrackRow";
 import useFavorites from "../hooks/useFavorites";
 import { MOODS, getVibeGradient } from "./moods";
+import { t } from "../i18n";
 
 export default function SearchPage({ username, onPlayTrack, onStartMoodRadio, radioLoadingMood, currentTrack }) {
   const [results, setResults] = useState([]);
@@ -15,7 +16,7 @@ export default function SearchPage({ username, onPlayTrack, onStartMoodRadio, ra
 
   return (
     <div className="w-full max-w-6xl mx-auto pb-10 animate-fade-in">
-      <h1 className="page-title mb-5">Search</h1>
+      <h1 className="page-title mb-5">{t("Search")}</h1>
       <div className="mb-8">
         <SearchBar
           onSearchResults={(r, q, err) => { setResults(r); setQuery(q); setFailed(!!err); }}
@@ -37,7 +38,7 @@ export default function SearchPage({ username, onPlayTrack, onStartMoodRadio, ra
                 style={{ background: getVibeGradient(id) }}
               >
                 <span className="text-lg sm:text-xl font-bold text-white drop-shadow">
-                  {radioLoadingMood === id ? "Starting…" : label}
+                  {radioLoadingMood === id ? t("Starting…") : t(label)}
                 </span>
                 <span className="absolute -bottom-1 -right-1 text-5xl rotate-12 opacity-80">{emoji}</span>
               </button>

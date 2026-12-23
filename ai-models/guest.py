@@ -125,4 +125,4 @@ def guest_pages(db, catalog, limiter):
         return (f'<!doctype html><meta charset="utf-8"><title>{escape(title)}</title>{meta}'
                 f'<meta name="twitter:card" content="summary_large_image"><a href="{escape(url)}">{escape(title)}</a>')
 
-    return api
+    return api, pool

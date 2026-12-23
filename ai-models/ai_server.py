@@ -36,6 +36,9 @@ from voice_analyzer import VoiceEmotionAnalyzer
 from operations import is_admin, operations, tally
 from account_data import account_data
 from guest import guest_pages
+from mood_match import match_pages
+from occasions import occasion_pages
+from recap import recap_pages
 from support import MESSAGE as SUPPORT_MESSAGE
 
 app = Flask(__name__)
@@ -72,7 +75,12 @@ app.register_blueprint(operations(db_manager.db, catalog, limiter))
 app.register_blueprint(pages(db_manager))
 listening_api, personal_mix = listening_pages(db_manager, catalog, voice_analyzer)
 app.register_blueprint(listening_api)
-app.register_blueprint(guest_pages(db_manager.db, catalog, limiter))
+guest_api, song_pool = guest_pages(db_manager.db, catalog, limiter)
+app.register_blueprint(guest_api)
+app.register_blueprint(match_pages(db_manager.db, song_pool, limiter))
+occasion_api, occasion_mix = occasion_pages(db_manager, catalog)
+app.register_blueprint(occasion_api)
+app.register_blueprint(recap_pages(db_manager.db))
 app.register_blueprint(account_data(db_manager, limiter, lambda username: forget_home(username)))
 print("AI Brain fully online.")
 
@@ -279,61 +287,6 @@ def get_community_user_profile(username):
         return jsonify({"success": False, "message": "User not found or not public"}), 404
     return jsonify({"success": True, "profile": profile})
 
-@app.route("/api/community/blend", methods=["GET"])
-def blend_profiles():
-    username1 = g.username
-    username2 = request.args.get("user2")
-    if not username2:
-        return jsonify({"success": False, "message": "Choose a user to blend with"}), 400
-
-    profile1 = db_manager.get_user_profile(username1) or {}
-    profile2 = db_manager.get_public_user_profile(username2)
-    if profile2 is None:
-        return jsonify({"success": False, "message": "User not found or not public"}), 404
-    
-    prefs1 = profile1.get("preferences", {})
-    prefs2 = profile2.get("preferences", {})
-    
-    # Merge languages
-    langs1 = prefs1.get("languages", ["English"])
-    langs2 = prefs2.get("languages", ["English"])
-    combined_langs = list(dict.fromkeys(langs1 + langs2))
-    
-    # Only the signed-in listener has granted access to their mood history.
-    history = db_manager.get_mood_history(username1, limit=1)
-    mood1 = (history[0].get("mood") or "happy") if history else "happy"
-    mood2 = "happy"
-    
-    # Simple blend logic: just use mood1 for the first half, mood2 for second half, 
-    # but we can just ask the recommender for both. Wait, recommender takes a single string.
-    # We will fetch 10 songs for mood1 and 10 songs for mood2!
-    
-    songs1 = recommender.get_recommendations(mood1, languages=combined_langs, limit=10)
-    songs2 = recommender.get_recommendations(mood2, languages=combined_langs, limit=10)
-    
-    # Interleave them for a blended feel
-    blended_tracks = []
-    for i in range(max(len(songs1), len(songs2))):
-        if i < len(songs1):
-            blended_tracks.append(songs1[i])
-        if i < len(songs2):
-            blended_tracks.append(songs2[i])
-            
-    # Dedup by track_name
-    seen = set()
-    final_blend = []
-    for t in blended_tracks:
-        if t["track_name"] not in seen:
-            seen.add(t["track_name"])
-            final_blend.append(t)
-            
-    return jsonify({
-        "success": True, 
-        "blend_name": f"{username1} x {username2} Blend",
-        "description": f"A magical blend of {mood1} and {mood2} vibes across {', '.join(combined_langs)}.",
-        "tracks": final_blend
-    })
-
 # ── semantic voice & text analysis ───────────────────────────────────────────────────────────────
 
 def generate_ai_explanation(mood):
@@ -522,6 +475,9 @@ def upload_to_vault():
     request.max_content_length = MAX_VAULT_FILE_BYTES
     if "audio" not in request.files:
         return jsonify({"error": "No audio file provided"}), 400
+
+    if request.form.get("rights") != "yes":
+        return jsonify(error="Confirm that you have the right to use this audio. If you don't see the box, reload the page."), 400
 
     audio_file = request.files["audio"]
     track_name = (request.form.get("track_name") or "Unknown Track").strip()
@@ -1346,6 +1302,10 @@ def next_radio_tracks():
         if songs:
             return jsonify(success=True, tracks=songs)
         seed_mood = MOMENTS[moment][0]
+    elif moment:
+        songs = occasion_mix(moment, user_languages, avoid=avoid)
+        # An occasion never falls back to unrelated songs; the player says there are no more
+        return jsonify(success=True, tracks=songs)
     if seed_mood in POINTS:
         regional, _ = personal_mix(seed_mood, user_languages, avoid=avoid)
         if regional:

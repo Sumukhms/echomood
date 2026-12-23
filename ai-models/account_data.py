@@ -9,7 +9,7 @@ from operations import visitor_id
 # Collection: the field holding the username. A new collection with personal data must be added here.
 OWNED = {"favorites": "username", "feedback": "username", "mood_history": "username", "listening": "username",
          "monthly_listening": "username", "playlists": "user_id", "personal_tracks": "user_id",
-         "shared_mixes": "owner", "sessions": "username"}
+         "shared_mixes": "owner", "mood_matches": "owner", "sessions": "username"}
 EXPORTED = [name for name in OWNED if name != "sessions"]
 
 

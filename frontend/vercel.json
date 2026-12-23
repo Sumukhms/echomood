@@ -51,6 +51,10 @@
     {
       "source": "/join/:code",
       "destination": "/index.html"
+    },
+    {
+      "source": "/match/:id",
+      "destination": "/index.html"
     }
   ]
 }

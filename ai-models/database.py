@@ -532,6 +532,8 @@ class MongoManager:
             return []
         history = self.db["mood_history"].find({"username": username}).sort("timestamp", -1).limit(limit)
         return [{
+            "id": str(doc["_id"]),
+            "note": doc.get("note", ""),
             "mood": doc.get("mood", "calm"),
             "source": doc.get("source", "unknown"),
             "timestamp": doc.get("timestamp").isoformat() if doc.get("timestamp") else None

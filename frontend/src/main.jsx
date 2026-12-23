@@ -5,13 +5,17 @@ import './index.css'
 import './studio.css'
 import App from './App.jsx'
 import ErrorBoundary from './components/ErrorBoundary.jsx'
+import { startUiLanguage } from './i18n.js'
 
 monitor();
-createRoot(document.getElementById('root'), {onUncaughtError: () => report('render')}).render(
-  <StrictMode>
-    <ErrorBoundary><App /></ErrorBoundary>
-  </StrictMode>,
-)
+// English shows at once; another menu language loads its words first so the text doesn't flash
+startUiLanguage().finally(() => {
+  createRoot(document.getElementById('root'), {onUncaughtError: () => report('render')}).render(
+    <StrictMode>
+      <ErrorBoundary><App /></ErrorBoundary>
+    </StrictMode>,
+  )
+})
 
 import { registerSW } from 'virtual:pwa-register'
 

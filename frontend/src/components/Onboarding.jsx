@@ -3,6 +3,7 @@ import axios from 'axios';
 import { toast } from "../toast";
 
 import { LANGUAGES } from "./languages";
+import { t } from "../i18n";
 
 export default function Onboarding({ onComplete, username }) {
   const [selectedLanguages, setSelectedLanguages] = useState(() => {
@@ -48,7 +49,7 @@ export default function Onboarding({ onComplete, username }) {
 
   return (
     <div className="w-full max-w-2xl mx-auto card p-6 sm:p-8 animate-fade-in">
-      <h2 className="text-2xl font-bold text-white mb-1">Which languages do you listen to?</h2>
+      <h2 className="text-2xl font-bold text-white mb-1">{t("Which languages do you listen to?")}</h2>
       <p className="text-sm text-zinc-400 mb-6">Pick one or more. Your mixes and radio will favour them, and you can change this later in Profile.</p>
 
       {/* Languages Section */}
@@ -71,7 +72,7 @@ export default function Onboarding({ onComplete, username }) {
         disabled={isSaving}
         className="btn-primary w-full py-3.5 text-base"
       >
-        {isSaving ? "Saving…" : "Start listening"}
+        {isSaving ? "Saving…" : t("Start listening")}
       </button>
     </div>
   );

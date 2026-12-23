@@ -12,6 +12,9 @@ import TrackRow from "./TrackRow";
 import useFavorites from "../hooks/useFavorites";
 import { MOODS, getVibeGradient } from "./moods";
 import { toast } from "../toast";
+import { t } from "../i18n";
+import FestivalMixes from "./FestivalMixes";
+import useOccasions from "../hooks/useOccasions";
 
 const DISCOVER_PAGE = 8;
 
@@ -78,6 +81,8 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
   const [correcting, setCorrecting] = useState(false);
   const [savingName, setSavingName] = useState(null);
   const [vibeHistory, setVibeHistory] = useState([]);
+  const occasions = useOccasions(username);
+  const [showTraditions, setShowTraditions] = useState(false);
   const [showJourney, setShowJourney] = useState(false);
   const [discoverCount, setDiscoverCount] = useState(DISCOVER_PAGE);
   const [greeting] = useState(() => greetingFor(new Date()));
@@ -366,7 +371,7 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
       <section className="studio-hero">
         <div className="studio-copy">
         <h1 className="page-title sm:text-4xl mb-1">
-          {greeting}{username ? `, ${username}` : ""}
+          {t(greeting)}{username ? `, ${username}` : ""}
         </h1>
         <div className="mb-4" />
         <MoodBar userProfile={userProfile} username={username} onResult={handleMoodResult} />
@@ -386,8 +391,8 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
                   : `Play endless ${label.toLowerCase()} radio`}
               >
                 <span>{emoji}</span>
-                {radioLoadingMood === id ? "Starting…" : label}
-                {usual && radioLoadingMood !== id && <span className="text-[11px] text-gold-400">· usual</span>}
+                {radioLoadingMood === id ? t("Starting…") : t(label)}
+                {usual && radioLoadingMood !== id && <span className="text-[11px] text-gold-400">· {t("usual")}</span>}
               </button>
             );
           })}
@@ -397,10 +402,23 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
           {MOMENTS.map(({ id, label, emoji, mood }) => (
             <button key={id} onClick={() => onStartMoodRadio?.(mood, { moment: id })} disabled={!!radioLoadingMood}
               className="shrink-0 px-2.5 py-1 text-sm text-zinc-300 hover:text-white disabled:cursor-wait">
-              {emoji} {radioLoadingMood === id ? "Starting…" : label}
+              {emoji} {radioLoadingMood === id ? t("Starting…") : t(label)}
             </button>
           ))}
+          {occasions.traditions.length > 0 && (
+            <button onClick={() => setShowTraditions(!showTraditions)} aria-expanded={showTraditions}
+              className="shrink-0 px-2.5 py-1 text-sm text-zinc-300 hover:text-white">🙏 {t("Devotional")}</button>
+          )}
         </div>
+        {showTraditions && (
+          <div className="flex flex-wrap gap-2 mt-2 animate-fade-in" role="group" aria-label="Devotional music">
+            {occasions.traditions.map(({ id, name, emoji }) => (
+              <button key={id} className="chip px-3 py-1 text-sm" disabled={!!radioLoadingMood} onClick={() => onStartMoodRadio?.("calm", { moment: id })}>
+                {emoji} {radioLoadingMood === id ? t("Starting…") : name}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Tune what's playing: nudges the current mix instead of a separate DJ page */}
         {nowMood && onTuneMix && (
@@ -416,7 +434,7 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
                 title={tuneTargets?.[id] && tuneTargets[id] !== nowMood ? `Switch to a ${tuneTargets[id]} mix` : "Already as far as it goes"}
                 className="chip px-3 py-1 text-xs disabled:cursor-not-allowed"
               >
-                {icon} {label}
+                {icon} {t(label)}
               </button>
             ))}
             {tuneLoading && <span className="w-3.5 h-3.5 border-2 border-gold-500 border-t-transparent rounded-full animate-spin" />}
@@ -426,10 +444,12 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
         <DailyArtwork mix={mix} onPlayTrack={onPlayTrack} />
       </section>
 
+      <FestivalMixes festivals={occasions.festivals} loading={radioLoadingMood} onStart={(id) => onStartMoodRadio?.("calm", { moment: id })} />
+
       {!isLoading && quickSongs.length > 0 && (
         <section aria-label="Quick play" className="quick-play">
-          <div className="room-title"><h2 className={sectionTitle}>Quick play</h2>
-            <button className="btn-ghost" onClick={() => onPlayTrack(quickSongs[0], quickSongs)}>Play all</button>
+          <div className="room-title"><h2 className={sectionTitle}>{t("Quick play")}</h2>
+            <button className="btn-ghost" onClick={() => onPlayTrack(quickSongs[0], quickSongs)}>{t("Play all")}</button>
           </div>
           <div className="recent-grid">
             {quickSongs.slice(0, 6).map(track => (
@@ -548,7 +568,7 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
         <>
           {featuredMixes.length + regularShelves.length > 0 && (
             <section>
-              <h2 className={sectionTitle}>Mixes for you</h2>
+              <h2 className={sectionTitle}>{t("Mixes for you")}</h2>
               <div className="flex overflow-x-auto gap-1 pb-2 hide-scrollbar snap-x -mx-2.5">
                 {featuredMixes.map(([name, tracks]) => (
                   <div key={name} className="w-36 sm:w-44 shrink-0 snap-start">{renderMixCard(name, tracks)}</div>
@@ -562,7 +582,7 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
 
           {artistList.length > 0 && (
             <section>
-              <h2 className={sectionTitle}>Popular Artists</h2>
+              <h2 className={sectionTitle}>{t("Popular Artists")}</h2>
               <div className="flex overflow-x-auto gap-2 pb-2 hide-scrollbar snap-x -mx-2.5">
                 {artistList.map((track) => {
 
@@ -593,12 +613,12 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
           {discover.length > 0 && (
             <section>
               <div className="flex items-end justify-between mb-3">
-                <h2 className={`${sectionTitle} mb-0`}>Discover Songs</h2>
+                <h2 className={`${sectionTitle} mb-0`}>{t("Discover Songs")}</h2>
                 <button
                   onClick={() => onPlayTrack(discover[0], discover)}
                   className="text-sm text-zinc-400 hover:text-white font-semibold"
                 >
-                  Play all
+                  {t("Play all")}
                 </button>
               </div>
               {renderTrackList(discover)}

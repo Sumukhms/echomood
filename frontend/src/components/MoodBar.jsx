@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import Webcam from "react-webcam";
+import SupportCard from "./SupportCard";
 
 const MAX_RECORD_MS = 8000;
 
@@ -300,17 +301,7 @@ export default function MoodBar({ userProfile, username, onResult }) {
           ))}
         </div>
       )}
-      {support && (
-        <div role="alert" className="card mt-3 p-4 sm:p-5 text-sm animate-fade-in">
-          <p className="text-white leading-relaxed">{support}</p>
-          <div className="mt-4 flex flex-wrap gap-2">
-            <a href="tel:14416" className="btn-primary px-4 py-2">Call 14416</a>
-            <a href="tel:112" className="btn-secondary px-4 py-2">Emergency 112</a>
-            <button type="button" onClick={() => setSupport("")} className="btn-ghost px-4 py-2">Close</button>
-          </div>
-          <p className="meta mt-3">EchoMood doesn&apos;t save what you wrote or said.</p>
-        </div>
-      )}
+      {support && <SupportCard message={support} note="EchoMood doesn't save what you wrote or said." onClose={() => setSupport("")} />}
       {cameraOn && (
         <div className="relative mt-3 w-full max-w-sm mx-auto overflow-hidden rounded-2xl border border-gold-500/30 bg-black animate-fade-in">
           <Webcam

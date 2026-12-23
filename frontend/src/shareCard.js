@@ -42,7 +42,6 @@ export async function drawMoodCard({ mood, name, tracks }) {
   ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
   ctx.fillStyle = "rgba(0,0,0,0.38)"; ctx.fillRect(0, 0, W, H);
 
-  const font = (weight, size) => `${weight} ${size}px Inter, system-ui, sans-serif`;
   ctx.fillStyle = "#fff"; ctx.textBaseline = "top";
 
   ctx.font = "160px system-ui, 'Segoe UI Emoji', 'Apple Color Emoji', sans-serif";
@@ -64,6 +63,13 @@ export async function drawMoodCard({ mood, name, tracks }) {
     ctx.fillText(fitText(ctx, t.artist_name || "", W - 260), 120, y + 44);
   });
 
+  return finishCard(ctx);
+}
+
+const font = (weight, size) => `${weight} ${size}px Inter, system-ui, sans-serif`;
+
+/** The wordmark at the bottom, then the finished picture. */
+async function finishCard(ctx) {
   const logo = await loadImage("/pwa-192x192.png");
   if (logo) ctx.drawImage(logo, 90, H - 170, 84, 84);
   ctx.fillStyle = "#fff"; ctx.font = "italic 500 54px 'Playfair Display', Georgia, serif";
@@ -72,7 +78,41 @@ export async function drawMoodCard({ mood, name, tracks }) {
   ctx.fillText("Music that matches how you feel", 196, H - 96);
 
   // JPEG: same look for a flat card, about a fifth of the size of PNG (kinder to mobile data)
-  return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+  // Not toBlob: on a busy page Chrome holds that back for up to two seconds.
+  const jpeg = atob(ctx.canvas.toDataURL("image/jpeg", 0.9).split(",")[1]);
+  return new Blob([Uint8Array.from(jpeg, (c) => c.charCodeAt(0))], { type: "image/jpeg" });
+}
+
+/** A month in numbers. `moods` is empty unless the person chose to show them. */
+export async function drawRecapCard({ title, days, plays, artists, moods }) {
+  const canvas = document.createElement("canvas");
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext("2d");
+  await document.fonts?.ready;
+  const [c1, c2] = COLORS[moods[0]?.[0]] || ["#27272a", "#8f7320"];
+  const bg = ctx.createLinearGradient(0, 0, W, H);
+  bg.addColorStop(0, c1); bg.addColorStop(1, c2);
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = "rgba(0,0,0,0.45)"; ctx.fillRect(0, 0, W, H);
+  ctx.textBaseline = "top";
+
+  const small = (text, y) => { ctx.font = font(600, 36); ctx.fillStyle = "rgba(255,255,255,0.75)"; ctx.fillText(text, 90, y); };
+  const large = (text, y, size = 54) => { ctx.font = font(700, size); ctx.fillStyle = "#fff"; ctx.fillText(fitText(ctx, text, W - 180), 90, y); };
+  small("My month in music", 110);
+  large(title, 160, 92);
+  let y = 330;
+  const block = (label, lines) => {
+    small(label, y); y += 56;
+    lines.forEach((line) => { large(line, y); y += 74; });
+    y += 34;
+  };
+  if (plays) block("Songs played", [String(plays)]);
+  if (days) block("Days I checked in with myself", [String(days)]);
+  if (artists.length) block("Most played", artists);
+  if (moods.length) {
+    block("How I felt", [moods.slice(0, 3).map(([id]) => MOODS.find((m) => m.id === id)?.label || id).join(", ")]);
+  }
+  return finishCard(ctx);
 }
 
 /** `mix.mood` is only set when the person chose to show it. Shares the card through the OS share sheet; otherwise download it and copy the link. */
@@ -90,7 +130,12 @@ export async function shareMoodCard(mix) {
     toast.error("Couldn't create the card. Sharing the link instead.");
     return copyWithToast(url);
   }
-  const file = new File([blob], `echomood-${mix.mood || "mix"}.jpg`, { type: "image/jpeg" });
+  return shareImage(blob, `echomood-${mix.mood || "mix"}.jpg`, text, url);
+}
+
+/** The phone's share sheet when it takes pictures; otherwise a download plus a copied link. */
+export async function shareImage(blob, name, text, url) {
+  const file = new File([blob], name, { type: "image/jpeg" });
   if (navigator.canShare?.({ files: [file] })) {
     try {
       await navigator.share({ files: [file], title: text, text: `${text} ${url}` });

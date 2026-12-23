@@ -96,10 +96,23 @@ class ServerTests(unittest.TestCase):
         name = "song.mp3" if field == "audio" else "face.jpg"
         return self.client.post(path, headers=headers or self.asha, data={field: (io.BytesIO(data), name), **form})
 
-    def upload(self, headers=None, size=1000):
+    def upload(self, headers=None, size=1000, **form):
         tagger = SimpleNamespace(analyze_audio_mood=lambda path: ["calm"])
         with patch.dict(sys.modules, audio_tagger=tagger):
-            return self.send("/api/vault/upload", "audio", b"x" * size, headers, track_name="Mine", moods="happy")
+            return self.send("/api/vault/upload", "audio", b"x" * size, headers, track_name="Mine", moods="happy", **{"rights": "yes", **form})
+
+    def test_uploads_need_the_rights_box(self):
+        self.assertEqual(self.upload(rights="").status_code, 400)
+        self.assertEqual(self.upload().status_code, 200)
+
+    def test_occasions_play_through_the_radio(self):
+        ask = lambda moment: self.client.post("/api/radio/next", headers=self.asha, json={"seed_mood": "calm", "moment": moment}).json
+        with patch.object(self.server, "occasion_mix", return_value=[{"file_url": "x"}]) as mix:
+            self.assertEqual(ask("bhajan")["tracks"], [{"file_url": "x"}])
+        self.assertEqual(mix.call_args.args[0], "bhajan")
+        self.assertEqual(self.client.post("/api/match", json={"mood": "calm"}).status_code, 401)
+        self.assertEqual(self.client.get("/api/match/nope").status_code, 404)
+        self.assertEqual(self.client.get("/api/recap").status_code, 401)
 
     def test_unread_moods_are_not_saved(self):
         with patch.object(self.server.voice_analyzer, "analyze_file", return_value=None):

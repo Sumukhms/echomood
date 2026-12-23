@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import axios from "axios";
 import { saveSession } from "../api";
 import { countVisit } from "../usage";
+import { t } from "../i18n";
 
 export default function AuthScreen({ setAuth, initialMode = "login", note = "", onClose }) {
   const [mode, setMode] = useState(initialMode);
@@ -92,14 +93,14 @@ export default function AuthScreen({ setAuth, initialMode = "login", note = "", 
 
   return (
     <div className="min-h-screen relative flex items-center justify-center p-4 sm:p-6 bg-zinc-950 bg-[radial-gradient(120%_60%_at_50%_0%,rgba(212,175,55,0.10),transparent_70%)]">
-      {onClose && <button type="button" onClick={onClose} className="btn-ghost absolute top-4 left-4">← Back</button>}
+      {onClose && <button type="button" onClick={onClose} className="btn-ghost absolute top-4 left-4">← {t("Back")}</button>}
       <div className="w-full max-w-md card p-6 sm:p-8 shadow-2xl">
         <div className="mb-6 text-center">
           <p className="font-serif italic text-3xl text-white mb-4">Echomood</p>
           <h1 className="text-2xl font-bold text-white">
-            {mode === "register" ? "Create your account" : mode === "forgot_password" ? "Reset your password" : "Welcome back"}
+            {t(mode === "register" ? "Create your account" : mode === "forgot_password" ? "Reset your password" : "Welcome back")}
           </h1>
-          <p className={`mt-1 text-sm ${note ? "text-gold-400" : "text-zinc-400"}`}>{note || "Music that matches how you feel."}</p>
+          <p className={`mt-1 text-sm ${note ? "text-gold-400" : "text-zinc-400"}`}>{note || t("Music that matches how you feel.")}</p>
         </div>
 
         <div className="flex items-center justify-center gap-2 mb-6">
@@ -116,7 +117,7 @@ export default function AuthScreen({ setAuth, initialMode = "login", note = "", 
               }}
               className={`chip ${mode === option ? "chip-active" : ""}`}
             >
-              {option === "login" ? "Log in" : "Sign up"}
+              {t(option === "login" ? "Log in" : "Sign up")}
             </button>
           ))}
         </div>
@@ -124,7 +125,7 @@ export default function AuthScreen({ setAuth, initialMode = "login", note = "", 
         <form onSubmit={handleSubmit} className="space-y-5">
           <div>
             <label className="label block mb-1.5">
-              Username
+              {t("Username")}
             </label>
             <input
               value={username}
@@ -136,7 +137,7 @@ export default function AuthScreen({ setAuth, initialMode = "login", note = "", 
           </div>
           {mode === "forgot_password" && (
             <label className="label block">
-              Recovery Code
+              {t("Recovery code")}
               <input
                 value={recoveryCode}
                 onChange={(e) => setRecoveryCode(e.target.value)}
@@ -149,7 +150,7 @@ export default function AuthScreen({ setAuth, initialMode = "login", note = "", 
           )}
           <div className="relative">
             <label className="label block mb-1.5">
-              {mode === "forgot_password" ? "New Password" : "Password"}
+              {t(mode === "forgot_password" ? "New password" : "Password")}
             </label>
             <input
               type={showPassword ? "text" : "password"}
@@ -179,7 +180,7 @@ export default function AuthScreen({ setAuth, initialMode = "login", note = "", 
           </div>
 
           {mode !== "login" && (
-            <p className="meta">Use 15 to 128 characters for your password.</p>
+            <p className="meta">{t("Use 15 to 128 characters for your password.")}</p>
           )}
 
           {notice && <p role="status" className="text-sm text-gold-400">{notice}</p>}
@@ -196,7 +197,7 @@ export default function AuthScreen({ setAuth, initialMode = "login", note = "", 
                 }}
                 className="text-xs font-medium text-gold-400 hover:text-gold-300"
               >
-                Forgot password?
+                {t("Forgot password?")}
               </button>
             </div>
           )}
@@ -211,7 +212,7 @@ export default function AuthScreen({ setAuth, initialMode = "login", note = "", 
           {mode !== "forgot_password" && (
             <label className="flex items-start gap-3 text-sm text-zinc-300">
               <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="mt-1 accent-gold-500" />
-              <span>Keep me signed in<span className="block text-xs text-zinc-400">Untick this on a shared phone or computer.</span></span>
+              <span>{t("Keep me signed in")}<span className="block text-xs text-zinc-400">{t("Untick this on a shared phone or computer.")}</span></span>
             </label>
           )}
 
@@ -226,7 +227,7 @@ export default function AuthScreen({ setAuth, initialMode = "login", note = "", 
             disabled={status === "loading"}
             className="btn-primary w-full py-3.5 text-base"
           >
-            {status === "loading" ? "PLEASE WAIT..." : submitLabel}
+            {t(status === "loading" ? "Please wait…" : submitLabel)}
           </button>
         </form>
       </div>

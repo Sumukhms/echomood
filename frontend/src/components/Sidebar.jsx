@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import axios from "axios";
 import { NAV_ITEMS } from "./navItems";
 import { toast } from "../toast";
+import { t } from "../i18n";
 
 
 export default function Sidebar({ username, activeTab, onNavigate, onSelectPlaylist, onLogout }) {
@@ -73,7 +74,7 @@ export default function Sidebar({ username, activeTab, onNavigate, onSelectPlayl
             }`}
           >
             <span className={activeTab === id ? "text-gold-400" : ""}>{icon}</span>
-            {label}
+            {t(label)}
           </button>
         ))}
       </nav>
@@ -187,7 +188,7 @@ export default function Sidebar({ username, activeTab, onNavigate, onSelectPlayl
       <div className="mt-auto pt-3 border-t border-white/[0.06]">
         <button onClick={onLogout} className="btn-ghost w-full justify-start text-zinc-400">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-4 h-4"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><polyline points="16 17 21 12 16 7" /><line x1="21" y1="12" x2="9" y2="12" /></svg>
-          Log out
+          {t("Log out")}
         </button>
       </div>
     </aside>

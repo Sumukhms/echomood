@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { useResource } from "./useMusic";
 import axios from "axios";
 import { useEffect, useState } from "react";
@@ -99,7 +100,7 @@ export default function ListeningRoom({ username, onPlayTrack, currentTrack, isL
         </>
       )}
       {(page.type === "home" || page.type === "releases") && <>
-        <div className="room-title"><h2 className="section-title">New releases</h2>
+        <div className="room-title"><h2 className="section-title">{t("New releases")}</h2>
           {page.type === "home" && <button onClick={() => open({ type: "releases" })}>View all →</button>}
         </div>
         {page.type === "releases" && <p className="text-sm text-zinc-400 mb-4">Latest albums on India’s charts, sorted by release date</p>}

@@ -135,9 +135,10 @@ def maintain_catalog(catalog):
         songs.bulk_write(pending, ordered=False)
     songs.create_index("terms")
     songs.create_index("video_id")
+    songs.create_index("occasions", sparse=True)
 
 
-def index_playlist(collection, catalog, language, playlist, pages=5, checkpoint=None):
+def index_playlist(collection, catalog, language, playlist, pages=5, checkpoint=None, occasion=None):
     snippet = playlist["snippet"]
     playlist_tags = tags_for(snippet["title"])
     playlist_id = playlist["id"]["playlistId"]
@@ -162,8 +163,10 @@ def index_playlist(collection, catalog, language, playlist, pages=5, checkpoint=
             title, video_id = track["track_name"], track["video_id"]
             tags = tags_for(title) or playlist_tags
             added_tags = {"mood_tags": {"$each": tags}}
-            if "languages" not in track:
+            if "languages" not in track and language:
                 added_tags["languages"] = language
+            if occasion:
+                added_tags["occasions"] = occasion
             writes.append(UpdateOne({"key": "yt:" + video_id}, {
                 "$set": track,
                 "$addToSet": added_tags,
@@ -399,6 +402,12 @@ def start_expansion(catalog):
                 refresh_catalog(catalog)
             except Exception as exc:
                 LOG.warning("Video refresh: %s", type(exc).__name__)
+            try:
+                if os.getenv("DISABLE_REGIONAL_CATALOG") != "1":
+                    from occasions import gather
+                    gather(catalog)
+            except Exception as exc:
+                LOG.warning("Festival songs: %s", type(exc).__name__)
             try:
                 if os.getenv("DISABLE_REGIONAL_CATALOG") != "1":
                     expand(catalog, limit=8)

@@ -5,6 +5,8 @@ import { djVoiceOn, setDjVoice } from '../usage';
 import { readSession, saveSession } from "../api";
 import { toast } from "../toast";
 import { Legal } from "./GuestHome";
+import UiLanguage from "./UiLanguage";
+import { t } from "../i18n";
 import { SharingControl } from "./Admin";
 import { LANGUAGES } from "./languages";
 
@@ -212,12 +214,17 @@ export default function Profile({ username, userProfile, onProfileUpdate, onLogo
 
   return (
     <div className="w-full max-w-3xl mx-auto pb-10 animate-fade-in space-y-6">
-      <div><h1 className="page-title">Profile</h1>
-      <p className="page-subtitle">Signed in as <span className="text-white font-medium">{username}</span>. Your moods and streaks are in the Mood Journal.</p></div>
+      <div><h1 className="page-title">{t("Profile")}</h1>
+      <p className="page-subtitle">Signed in as <span className="text-white font-medium">{username}</span>. Your moods are in the Mood Journal.</p></div>
+
+      <div className="card-pad flex flex-wrap items-center justify-between gap-3">
+        <div><h2 className="section-title">{t("Menu language")}</h2><p className="meta mt-1">Main buttons and menus. Some text is still in English.</p></div>
+        <UiLanguage />
+      </div>
 
       {/* Languages Section */}
       <div className="card-pad">
-        <h2 className="section-title">Languages</h2><p className="meta mt-1 mb-4">Music recommendations favour these languages.</p>
+        <h2 className="section-title">Song languages</h2><p className="meta mt-1 mb-4">Music recommendations favour these languages.</p>
         <div className="flex flex-wrap gap-2">
           {LANGUAGES.map(lang => (
             <button
@@ -238,7 +245,7 @@ export default function Profile({ username, userProfile, onProfileUpdate, onLogo
         <div className="flex items-center justify-between gap-4">
           <div>
             <p className="text-white font-medium mb-1">Make my profile public</p>
-            <p className="text-xs text-zinc-400">Allow other users in Community to see your Liked Songs and Custom Playlists, and blend with you.</p>
+            <p className="text-xs text-zinc-400">Allow other users in Community to see your liked songs and playlists.</p>
             {onOpenCommunity && (
               <button onClick={onOpenCommunity} className="mt-2 text-xs font-medium text-gold-400 hover:text-gold-300">
                 Open Community →
@@ -373,7 +380,7 @@ export default function Profile({ username, userProfile, onProfileUpdate, onLogo
         onClick={onLogout}
         className="btn-danger w-full py-3 md:hidden"
       >
-        Log out
+        {t("Log out")}
       </button>
       <Legal />
     </div>

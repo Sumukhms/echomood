@@ -3,6 +3,9 @@ import axios from "axios";
 import TrackRow from "./TrackRow";
 import useFavorites from "../hooks/useFavorites";
 import { MOODS, getVibeGradient } from "./moods";
+import Recap from "./Recap";
+import JournalNote from "./JournalNote";
+import { t } from "../i18n";
 
 const SOURCE_LABEL = { text: "Typed", voice: "Voice", face: "Camera", tap: "Tapped" };
 const moodLabel = (id) => MOODS.find((m) => m.id === id)?.label || (id ? id[0].toUpperCase() + id.slice(1) : "");
@@ -59,6 +62,8 @@ export default function Journal({ username, onPlayTrack, onStartMoodRadio, radio
     };
   }, [load]);
 
+  const saveNote = (id, note) => setHistory((rows) => rows.map((row) => (row.id === id ? { ...row, note } : row)));
+
   const entries = useMemo(
     () => (history || []).map((h) => ({ ...h, date: parseUtc(h.timestamp) })).filter((h) => h.date),
     [history]
@@ -69,19 +74,11 @@ export default function Journal({ username, onPlayTrack, onStartMoodRadio, radio
     const counts = {};
     entries.forEach((e) => { counts[e.mood] = (counts[e.mood] || 0) + 1; });
     const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]);
-    // Streak: consecutive days (ending today or yesterday) with at least one check-in
-    const days = new Set(entries.map((e) => dayKey(e.date)));
-    let streak = 0;
-    const cursor = new Date(now);
-    if (!days.has(dayKey(cursor))) cursor.setDate(cursor.getDate() - 1);
-    while (days.has(dayKey(cursor))) { streak += 1; cursor.setDate(cursor.getDate() - 1); }
     return {
-      total: entries.length,
       top: sorted[0][0],
       breakdown: sorted.slice(0, 5).map(([mood, n]) => ({ mood, pct: Math.round((n / entries.length) * 100) })),
-      streak,
     };
-  }, [entries, now]);
+  }, [entries]);
 
   const timeline = useMemo(() => {
     const groups = [];
@@ -116,7 +113,7 @@ export default function Journal({ username, onPlayTrack, onStartMoodRadio, radio
   if (loadFailed && entries.length === 0) {
     return (
       <div className="w-full max-w-4xl mx-auto pb-10 animate-fade-in">
-        <h1 className="page-title mb-2">Mood Journal</h1>
+        <h1 className="page-title mb-2">{t("Mood Journal")}</h1>
         <div className="card mt-6 p-10 text-center">
           <h2 className="text-lg font-semibold text-white">Couldn't load your journal</h2>
           <p className="text-sm text-zinc-400 mt-1 mb-5">Check your connection, or the server may be waking up.</p>
@@ -129,7 +126,7 @@ export default function Journal({ username, onPlayTrack, onStartMoodRadio, radio
   if (!stats) {
     return (
       <div className="w-full max-w-4xl mx-auto pb-10 animate-fade-in">
-        <h1 className="page-title mb-2">Mood Journal</h1>
+        <h1 className="page-title mb-2">{t("Mood Journal")}</h1>
         <div className="mt-6 rounded-2xl border border-dashed border-white/15 p-10 text-center">
           <p className="text-4xl mb-3">📓</p>
           <h2 className="text-lg font-semibold text-white">Your journal is empty</h2>
@@ -145,23 +142,11 @@ export default function Journal({ username, onPlayTrack, onStartMoodRadio, radio
   return (
     <div className="w-full max-w-4xl mx-auto pb-10 animate-fade-in space-y-8">
       <div>
-        <h1 className="page-title">Mood Journal</h1>
+        <h1 className="page-title">{t("Mood Journal")}</h1>
         <p className="text-sm text-zinc-400 mt-1">How you've been feeling, and the music that went with it.</p>
       </div>
 
-      {/* Summary */}
-      <section className="grid grid-cols-3 gap-3">
-        {[
-          { label: "Mood check-ins", value: stats.total },
-          { label: "Most often", value: `${moodEmoji(stats.top)} ${moodLabel(stats.top)}` },
-          { label: "Day streak", value: stats.streak ? `🔥 ${stats.streak}` : "0" },
-        ].map(({ label, value }) => (
-          <div key={label} className="card p-4">
-            <p className="eyebrow">{label}</p>
-            <p className="text-xl sm:text-2xl font-bold text-white mt-1 truncate">{value}</p>
-          </div>
-        ))}
-      </section>
+      <Recap />
 
       {/* Mood mix — tap a mood to see your liked songs for it */}
       <section className="card-pad">
@@ -175,7 +160,7 @@ export default function Journal({ username, onPlayTrack, onStartMoodRadio, radio
                 shownMood === mood ? "bg-white/10" : "hover:bg-white/5"
               }`}
             >
-              <span className="w-24 text-left text-zinc-200">{moodEmoji(mood)} {moodLabel(mood)}</span>
+              <span className="w-24 text-left text-zinc-200">{moodEmoji(mood)} {t(moodLabel(mood))}</span>
               <span className="flex-1 h-2 rounded-full bg-white/10 overflow-hidden">
                 <span className="block h-full rounded-full" style={{ width: `${pct}%`, background: getVibeGradient(mood) }} />
               </span>
@@ -230,16 +215,17 @@ export default function Journal({ username, onPlayTrack, onStartMoodRadio, radio
               <p className="text-xs font-semibold uppercase tracking-widest text-zinc-400 mb-2">{dayHeading(group.date, now)}</p>
               <div className="space-y-1.5">
                 {group.items.map((e, i) => (
-                  <div key={i} className="card flex items-center gap-3 rounded-xl px-3 py-2.5">
+                  <div key={e.id || i} className="card flex items-start gap-3 rounded-xl px-3 py-2.5">
                     <span className="w-9 h-9 shrink-0 rounded-lg flex items-center justify-center text-lg" style={{ background: getVibeGradient(e.mood) }}>
                       {moodEmoji(e.mood)}
                     </span>
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-white">{moodLabel(e.mood)}</p>
+                      <p className="text-sm font-medium text-white">{t(moodLabel(e.mood))}</p>
                       <p className="text-xs text-zinc-400">
                         {e.date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
                         {SOURCE_LABEL[e.source] ? ` · ${SOURCE_LABEL[e.source]}` : ""}
                       </p>
+                      {e.id && <JournalNote entry={e} onSaved={saveNote} />}
                     </div>
                     <button
                       onClick={() => onStartMoodRadio?.(e.mood)}

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
+import { landingFiles } from './landing/pages.js'
 
 let apiBase
 export default defineConfig({
@@ -15,6 +16,13 @@ export default defineConfig({
         if (base && new URL(base, 'https://echomood-app.vercel.app').origin !== 'https://sumukh25-echomood-api.hf.space') return html
         const source = readFileSync(new URL('./src/earlyHome.js', import.meta.url), 'utf8')
         return html.replace('<meta charset="UTF-8" />', tag => tag + '<script>' + source + '</script>')
+      },
+    },
+    {
+      name: 'landing-pages',
+      apply: 'build',
+      generateBundle() {
+        for (const [fileName, source] of Object.entries(landingFiles())) this.emitFile({ type: 'asset', fileName, source })
       },
     },
     react(),

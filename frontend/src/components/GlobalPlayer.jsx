@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { useEffect, useLayoutEffect, useRef, useState, useCallback } from "react";
 import axios from "axios";
 import { report } from "../usage";
@@ -1242,7 +1243,7 @@ export default function GlobalPlayer({
                 <div className="min-w-0 text-left">
                   <h2 className="text-2xl sm:text-3xl font-bold text-white truncate">{currentTrack.track_name}</h2>
                   <p className="text-sm sm:text-base text-zinc-400 truncate mt-1">{currentTrack.artist_name}</p>
-                  {currentTrack.why && <p className="text-xs text-zinc-400 mt-1"><span className="text-gold-400">Why this song?</span> {currentTrack.why}</p>}
+                  {currentTrack.why && <p className="text-xs text-zinc-400 mt-1"><span className="text-gold-400">{t("Why this song?")}</span> {currentTrack.why}</p>}
                   {isLoadingYoutube ? <span className="block text-xs mt-1 text-zinc-400">Finding full song…</span> : unavailableNote && playbackSource === "unavailable" ? <span className="block text-xs mt-1 text-gold-400">{unavailableNote}</span> : null}
                 </div>
                 <button 
@@ -1385,7 +1386,7 @@ export default function GlobalPlayer({
                 aria-expanded={showQueue}
                 className={`text-xs px-4 py-2 rounded-full transition-all ${ showQueue ? "bg-gold-500 text-black font-semibold" : "border border-zinc-700 text-zinc-400 hover:text-white" }`}
               >
-                Up next
+                {t("Up next")}
               </button>
 
               {/* Lyrics Toggle */}
@@ -1393,7 +1394,7 @@ export default function GlobalPlayer({
                 onClick={() => { if (toggleLyrics()) setShowQueue(false); }}
                 className={`text-xs px-4 py-2 rounded-full transition-all ${ showLyrics ? "bg-gold-500 text-black font-semibold" : "border border-zinc-700 text-zinc-400 hover:text-white" }`}
               >
-                Lyrics
+                {t("Lyrics")}
               </button>
 
               {/* Sleep Timer */}
@@ -1632,13 +1633,13 @@ export default function GlobalPlayer({
                   aria-expanded={showQueue}
                   className={`text-[11px] whitespace-nowrap px-3 py-1.5 rounded-full transition-all ${ showQueue ? "bg-gold-500 text-black font-semibold" : "border border-zinc-700 text-zinc-400 hover:text-white" }`}
                 >
-                  Up next
+                  {t("Up next")}
                 </button>
                 <button
                   onClick={toggleLyrics}
                   className={`text-[11px] px-3 py-1.5 rounded-full transition-all ${ showLyrics ? "bg-gold-500 text-black font-semibold" : "border border-zinc-700 text-zinc-400 hover:text-white" }`}
                 >
-                  Lyrics
+                  {t("Lyrics")}
                 </button>
 
                 {/* Sleep Timer */}
@@ -1707,7 +1708,7 @@ export default function GlobalPlayer({
       {showQueue && !isFullScreen && (
         <div className={`absolute bottom-24 right-4 ${isExternal ? "md:right-[388px]" : "md:right-8"} w-80 max-w-[calc(100vw-2rem)] max-h-[60vh] overflow-y-auto bg-zinc-950/95 border border-white/10 rounded-2xl shadow-2xl p-4 z-20 animate-fade-in custom-scrollbar`}>
           <div className="flex items-center justify-between mb-4 pb-2 border-b border-white/10">
-            <h3 className="text-white font-bold text-lg">Up next</h3>
+            <h3 className="text-white font-bold text-lg">{t("Up next")}</h3>
             <button aria-label="Close queue" onClick={() => setShowQueue(false)} className="text-zinc-400 hover:text-white">✕</button>
           </div>
           {queueList}

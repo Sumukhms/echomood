@@ -6,6 +6,8 @@ import GlobalPlayer from "./components/GlobalPlayer";
 import AuthScreen from "./components/AuthScreen";
 import GuestHome from "./components/GuestHome";
 import SharedMix from "./components/SharedMix";
+import MoodMatch from "./components/MoodMatch";
+import { t, useUiLanguage } from "./i18n";
 import Home from "./components/Home";
 import Sidebar from "./components/Sidebar";
 const Profile = lazy(() => import("./components/Profile"));
@@ -16,6 +18,7 @@ import Toaster from "./components/Toaster";
 import ConnectionStatus from "./components/ConnectionStatus";
 const SearchPage = lazy(() => import("./components/SearchPage"));
 import { NAV_ITEMS } from "./components/navItems";
+import { LANGUAGES } from "./components/languages";
 import { toast, copyWithToast, shareOrCopy } from "./toast";
 import { inviteLink } from "./shareMix";
 
@@ -57,6 +60,7 @@ import ErrorBoundary from "./components/ErrorBoundary";
 import { countVisit, djVoiceOn, report } from "./usage";
 
 export default function App() {
+  useUiLanguage(); // redraws the page when the menu language changes
   const [initialFeed, setInitialFeed] = useState(null);
   const [visited, setVisited] = useState({});
   const [adminUser, setAdminUser] = useState(null);
@@ -106,6 +110,15 @@ export default function App() {
   // Links that open something: /m/<id> is a shared mix, /join/<code> a listening room
   const [sharedMixId, setSharedMixId] = useState(() => window.location.pathname.match(/^\/m\/([\w-]+)$/)?.[1] || null);
   const [invite, setInvite] = useState(() => window.location.pathname.match(/^\/join\/(\w{6})$/)?.[1].toUpperCase() || null);
+  // /match/<id> opens someone's Mood Match; { id: null } starts a new one
+  const [moodMatch, setMoodMatch] = useState(() => {
+    const id = window.location.pathname.match(/^\/match\/([0-9a-f]{16})$/)?.[1];
+    return id ? { id } : null;
+  });
+  const closeMoodMatch = () => {
+    setMoodMatch(null);
+    if (window.location.pathname.startsWith("/match/")) window.history.replaceState({}, "", "/");
+  };
   const closeSharedMix = () => {
     setSharedMixId(null);
     window.history.replaceState({}, "", "/");
@@ -113,6 +126,11 @@ export default function App() {
 
   // Listening without an account
   const [guestLanguages, setGuestLanguages] = useState(() => {
+    const songs = new URLSearchParams(window.location.search).get("songs"); // from a landing page
+    if (LANGUAGES.includes(songs)) {
+      localStorage.setItem("echomood_guest_languages", JSON.stringify([songs]));
+      return [songs];
+    }
     try { return JSON.parse(localStorage.getItem("echomood_guest_languages")) || ["Hindi"]; } catch { return ["Hindi"]; }
   });
   // Set while the sign-in screen is open: which form, and why it was asked for
@@ -200,7 +218,8 @@ export default function App() {
 
   // Remove ?play= from the address bar once read, so a reload doesn't replay it
   useEffect(() => {
-    if (/^\/(m|join)\//.test(window.location.pathname)) countVisit("link");
+    if (/^\/(m|join|match)\//.test(window.location.pathname)) countVisit("link");
+    if (new URLSearchParams(window.location.search).has("lang")) window.history.replaceState({}, document.title, window.location.pathname);
     if (new URLSearchParams(window.location.search).has("play")) {
       countVisit("link");
       window.history.replaceState({}, document.title, window.location.pathname);
@@ -226,6 +245,11 @@ export default function App() {
     setCurrentTrackIndex(index);
   };
 
+  const startMoodMatch = () => {
+    setMoodMatch({ id: null });
+    setShowParty(false);
+    window.scrollTo({ top: 0 });
+  };
   const removeFromQueue = (index) => {
     setQueue(prev => prev.filter((_, i) => i !== index));
     if (index < currentTrackIndex) {
@@ -246,6 +270,7 @@ export default function App() {
     setUserProfile(null);
     setQueue([]);
     setSignIn(null);
+    setMoodMatch((open) => (open?.id ? open : null)); // a link anyone can open may stay
     setSessionMoment(null);
     setAiExplanation(null);
     setDetectedMood(null);
@@ -323,6 +348,8 @@ export default function App() {
           const newTracks = res.data.tracks.map(normaliseTrack);
           setQueue(prev => [...prev, ...newTracks]);
           setCurrentTrackIndex(prev => prev + 1);
+        } else {
+          toast("That's every song in this mix for now.");
         }
       } catch (e) {
         console.error("Smart Radio failed:", e);
@@ -498,6 +525,17 @@ export default function App() {
     <SharedMix id={sharedMixId} onClose={closeSharedMix} onPlay={(track, tracks) => handlePlay(track, tracks)} />
   );
 
+  const moodMatchCard = moodMatch && (
+    <MoodMatch
+      key={moodMatch.id || "new"}
+      id={moodMatch.id}
+      username={currentUser?.username}
+      languages={currentUser ? userProfile?.languages || [] : guestLanguages}
+      onPlay={(track, tracks) => handlePlay(track, tracks)}
+      onClose={closeMoodMatch}
+    />
+  );
+
   if (!currentUser) {
     return (
       <>
@@ -507,7 +545,7 @@ export default function App() {
           onMood={(mood) => startMoodRadio(mood)}
           loadingMood={radioLoadingMood}
           onSignIn={(mode) => setSignIn({ mode, note: "" })}
-        >{sharedMix}</GuestHome>
+        >{sharedMix}{moodMatchCard}</GuestHome>
         <GlobalPlayer
           queue={queue}
           currentTrackIndex={currentTrackIndex}
@@ -734,7 +772,7 @@ export default function App() {
   const renderPartyPanel = () => (
     <div className="card-pad sm:p-8">
             <div className="text-center mb-8">
-              <h3 className="page-title mb-1">Listen together</h3>
+              <h3 className="page-title mb-1">{t("Listen together")}</h3>
               <p className="text-sm text-zinc-400">
                 Sync music, queue songs, and chat with friends in real-time.
               </p>
@@ -786,6 +824,12 @@ export default function App() {
                   >
                     Join
                   </button>
+                </div>
+
+                <div className="pt-6 border-t border-white/10 text-center">
+                  <p className="text-white font-semibold">Mood Match</p>
+                  <p className="meta mt-1 mb-3">Not online together? You each pick a mood and get one mix between the two.</p>
+                  <button type="button" onClick={startMoodMatch} className="btn-secondary px-5 py-2.5">Start a Mood Match</button>
                 </div>
               </div>
             ) : (
@@ -1109,7 +1153,7 @@ export default function App() {
                 title={partyCode ? `In room ${partyCode}` : "Listen together with friends"}
               >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-4 h-4"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></svg>
-                <span className="hidden sm:inline">{partyCode ? `Room ${partyCode}` : "Listen together"}</span>
+                <span className="hidden sm:inline">{partyCode ? `Room ${partyCode}` : t("Listen together")}</span>
                 {partyCode && <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-zinc-950" />}
               </button>
               <button
@@ -1125,6 +1169,7 @@ export default function App() {
             </div>
 
             {sharedMix && <div className="max-w-3xl mx-auto mb-8">{sharedMix}</div>}
+            {moodMatchCard && <div className="max-w-3xl mx-auto mb-8">{moodMatchCard}</div>}
             {/* Each page has its own ErrorBoundary: one breaking must not stop the music or the others */}
             {activeTab === "admin" && adminUser === currentUser.username && <ErrorBoundary compact><Suspense fallback={<p role="status">Loading...</p>}><Admin /></Suspense></ErrorBoundary>}
             {/* Panels stay mounted so each keeps its state when you switch */}
@@ -1168,7 +1213,7 @@ export default function App() {
             </div>}
 
             {visited.community && <div className={activeTab === "community" ? "block" : "hidden"}>
-              <ErrorBoundary compact><Suspense fallback={<p role="status">Loading...</p>}><Community username={currentUser.username} onPlayTrack={handlePlay} /></Suspense></ErrorBoundary>
+              <ErrorBoundary compact><Suspense fallback={<p role="status">Loading...</p>}><Community username={currentUser.username} onPlayTrack={handlePlay} onMoodMatch={startMoodMatch} /></Suspense></ErrorBoundary>
             </div>}
 
             {visited.profile && <div className={activeTab === "profile" ? "block" : "hidden"}>
@@ -1191,7 +1236,7 @@ export default function App() {
               }`}
             >
               {icon}
-              <span className="text-[11px]">{short || label}</span>
+              <span className="text-[11px]">{t(short || label)}</span>
             </button>
           ))}
         </nav>
