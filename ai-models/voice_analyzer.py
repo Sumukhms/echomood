@@ -4,6 +4,9 @@ import speech_recognition as sr
 from pydub import AudioSegment
 
 
+MAX_SECONDS = 20  # the app records 8 seconds; never decode or send more than this
+
+
 def _find_ffmpeg():
     """Find ffmpeg/ffprobe on PATH regardless of OS (no hardcoded .exe)."""
     ffmpeg = shutil.which("ffmpeg") or shutil.which("ffmpeg.exe")
@@ -69,24 +72,25 @@ class VoiceEmotionAnalyzer:
             print(f"[Voice] Detected: {best_mood.upper()} (score: {scores[best_mood]})")
             return best_mood
 
-        print("[Voice] No strong keywords detected. Defaulting to CALM.")
-        return "calm"
+        print("[Voice] No mood words recognised.")
+        return None
 
     # ── public ────────────────────────────────────────────────────────────────
 
-    def analyze_text(self, text: str) -> str:
+    def analyze_text(self, text: str) -> str | None:
         text = (text or "").lower().strip()
         if not text:
-            return "calm"
+            return None
         return self._analyze_transcription(text)
 
-    def analyze_file(self, file_path: str) -> str:
+    def analyze_file(self, file_path: str) -> str | None:
+        """Mood heard in the recording, "blocked", or None when it can't be told."""
         print(f"\n[Voice] Processing audio: {file_path}")
         wav_path = file_path.replace(".webm", ".wav")
 
         try:
             print("[Voice] Converting to WAV...")
-            audio = AudioSegment.from_file(file_path)
+            audio = AudioSegment.from_file(file_path, duration=MAX_SECONDS)
             audio.export(wav_path, format="wav")
 
             with sr.AudioFile(wav_path) as source:
@@ -99,14 +103,14 @@ class VoiceEmotionAnalyzer:
                 return self._analyze_transcription(transcription)
             except sr.UnknownValueError:
                 print("[Voice] Silence or unintelligible audio.")
-                return "calm"
+                return None
             except Exception as e:
                 print(f"[Voice] API Error: {e}")
-                return "calm"
+                return None
 
         except Exception as e:
             print(f"[Voice] Error processing audio file: {e}")
-            return "calm"
+            return None
 
         finally:
             if os.path.exists(wav_path):

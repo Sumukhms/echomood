@@ -1,10 +1,15 @@
 import { useEffect, useState } from "react";
 import axios from "axios";
+import { toast } from "../toast";
+
+const inMb = (bytes) => Math.round(bytes / 1024 / 1024);
 
 export default function VaultGallery({ username, onPlayTrack }) {
   const [tracks, setTracks] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
+  const [space, setSpace] = useState(null);
+  const [deletingUrl, setDeletingUrl] = useState("");
   const [activeExternalUrl, setActiveExternalUrl] = useState("");
 
   useEffect(() => {
@@ -24,6 +29,7 @@ export default function VaultGallery({ username, onPlayTrack }) {
         });
         const fetched = res.data?.tracks ?? [];
         setTracks(Array.isArray(fetched) ? fetched : []);
+        setSpace(res.data?.limit_bytes ? { used: res.data.used_bytes, limit: res.data.limit_bytes } : null);
       } catch {
         setError("Unable to load your vault tracks right now.");
       } finally {
@@ -46,6 +52,21 @@ export default function VaultGallery({ username, onPlayTrack }) {
     onPlayTrack?.(track, localTracks);
   };
 
+  const deleteTrack = async (track) => {
+    if (!window.confirm(`Delete “${track.track_name}”? This can't be undone.`)) return;
+    setDeletingUrl(track.file_url);
+    try {
+      await axios.delete(`http://localhost:5000/api/vault/tracks/${encodeURIComponent(track.file_url.split("/").pop())}`);
+      toast.success("Song deleted.");
+      window.dispatchEvent(new Event("vaultUpdate"));
+      window.dispatchEvent(new Event("libraryUpdate")); // it also leaves playlists and liked songs
+    } catch (err) {
+      toast.error(err.response?.data?.error || "Couldn't delete the song. Please try again.");
+    } finally {
+      setDeletingUrl("");
+    }
+  };
+
   const toggleExternalPlayer = (url) => {
     setActiveExternalUrl((prev) => (prev === url ? "" : url));
   };
@@ -57,6 +78,7 @@ export default function VaultGallery({ username, onPlayTrack }) {
           Only visible to you
         </p>
         <h3 className="section-title">Your uploads</h3>
+        {space && <p className="meta mt-1">{inMb(space.used)} of {inMb(space.limit)} MB used</p>}
       </div>
 
       {/* Loading */}
@@ -144,12 +166,22 @@ export default function VaultGallery({ username, onPlayTrack }) {
                   )}
                 </>
               ) : (
-                <button
-                  onClick={() => handleLocalPlay(track)}
-                  className="btn-secondary w-full mt-auto py-2 text-xs"
-                >
-                  Play
-                </button>
+                <div className="flex gap-2 mt-auto">
+                  <button
+                    onClick={() => handleLocalPlay(track)}
+                    className="btn-secondary flex-1 py-2 text-xs"
+                  >
+                    Play
+                  </button>
+                  <button
+                    onClick={() => deleteTrack(track)}
+                    disabled={deletingUrl === track.file_url}
+                    aria-label={`Delete ${track.track_name}`}
+                    className="btn-ghost py-2 text-xs"
+                  >
+                    {deletingUrl === track.file_url ? "Deleting…" : "Delete"}
+                  </button>
+                </div>
               )}
             </div>
           ))}

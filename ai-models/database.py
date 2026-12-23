@@ -155,6 +155,30 @@ class MongoManager:
             return None
         return self.vault.find_one({"_id": filename, "metadata.user_id": username})
 
+    def vault_bytes(self, username=None):
+        """Audio stored for one user, or for everyone."""
+        match = {"metadata.user_id": username} if username else {}
+        rows = list(self.db["vault_audio.files"].aggregate([
+            {"$match": match}, {"$group": {"_id": None, "bytes": {"$sum": "$length"}}}]))
+        return rows[0]["bytes"] if rows else 0
+
+    def delete_vault_audio(self, username, filename):
+        """Permanently remove one of this user's uploads. False when it isn't theirs."""
+        path = f"/api/vault/stream/{filename}"
+        found = False
+        if self.vault is not None and self.db["vault_audio.files"].find_one(
+                {"_id": filename, "metadata.user_id": username}, {"_id": 1}):
+            self.vault.delete(filename)
+            found = True
+        for track in list(self.personal_tracks.find({"user_id": username})):  # uploads from before GridFS
+            if "cover_url" not in track and urlsplit(track["file_url"]).path == path:
+                self.personal_tracks.delete_one({"_id": track["_id"]})
+                found = True
+        if found:
+            self.favorites.delete_many({"username": username, "track_data.file_url": path})
+            self.playlists.update_many({"user_id": username}, {"$pull": {"tracks": {"file_url": path}}})
+        return found
+
     def add_personal_track(self, user_id, track_name, artist_name, file_url,
                            mood_tags, is_external=False):
         self.personal_tracks.insert_one({

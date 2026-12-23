@@ -67,6 +67,8 @@ const MOOD_EQ = {
 const shouldRestartCurrent = (repeatMode, queueLength) =>
   repeatMode === 2 || (repeatMode === 1 && queueLength <= 1);
 
+const hiddenOnPhone = () => document.hidden && window.matchMedia("(hover: none) and (pointer: coarse)").matches;
+
 export default function GlobalPlayer({
   queue,
   currentTrackIndex,
@@ -151,6 +153,7 @@ export default function GlobalPlayer({
 
   const trackUrl = currentTrack?.file_url || currentTrack?.preview_url || "";
   const isExternal = isYouTube(resolvedUrl);
+  const isUpload = trackUrl.includes("/api/vault/stream/");
   const started = useRef(false);
   const skipped = useRef(false);
   const markStarted = useCallback(() => {
@@ -412,11 +415,13 @@ export default function GlobalPlayer({
               clearTimeout(timer);
               if (disposed || advanceTriggeredRef.current) return;
               event.target.setVolume(isMuted ? 0 : volume * 100);
+              if (hiddenOnPhone()) { setIsPlaying(false); return; }
               event.target.playVideo();
             },
             onStateChange: (event) => {
               if (disposed || advanceTriggeredRef.current) return;
               if (event.data === window.YT.PlayerState.PLAYING) {
+                if (hiddenOnPhone()) { event.target.pauseVideo(); setIsPlaying(false); return; }
                 markStarted();
                 autoSkipsRef.current = 0;
                 setUnavailableNote("");
@@ -475,6 +480,19 @@ export default function GlobalPlayer({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isExternal, resolvedUrl]);
+
+  // YouTube's rules don't allow playing from a player that isn't on screen, so on phones
+  // its songs pause when the app is hidden or the screen locks. Uploads keep playing.
+  useEffect(() => {
+    if (!isExternal) return;
+    const pauseWhenHidden = () => {
+      if (!hiddenOnPhone()) return;
+      try { ytPlayerRef.current?.pauseVideo?.(); } catch { /* player not ready */ }
+      setIsPlaying(false);
+    };
+    document.addEventListener("visibilitychange", pauseWhenHidden);
+    return () => document.removeEventListener("visibilitychange", pauseWhenHidden);
+  }, [isExternal]);
 
   const [prevTrackUrl, setPrevTrackUrl] = useState(null);
   if (trackUrl !== prevTrackUrl) {
@@ -906,6 +924,7 @@ export default function GlobalPlayer({
   };
 
   // ── Lock screen, notification shade and headphone buttons (Media Session API) ──
+  // Only for the user's own uploads: YouTube songs must not be driven from a hidden player.
   const mediaActions = useRef({});
   useEffect(() => {
     mediaActions.current = {
@@ -921,12 +940,18 @@ export default function GlobalPlayer({
   useEffect(() => {
     const ms = typeof navigator !== "undefined" ? navigator.mediaSession : undefined;
     if (!ms) return;
-    if (!currentTrack) {
+    const handlers = { play: "play", pause: "pause", nexttrack: "next", previoustrack: "previous",
+      seekto: "seekto", seekbackward: "seekbackward", seekforward: "seekforward" };
+    if (!currentTrack || !isUpload) {
       ms.metadata = null;
+      ms.playbackState = "none";
+      for (const action of Object.keys(handlers)) {
+        try { ms.setActionHandler(action, null); } catch { /* action unsupported */ }
+      }
+      try { ms.setPositionState?.(); } catch { /* ignore */ }
       return;
     }
-    const art = currentTrack.cover_url
-      || (currentTrack.video_id ? `https://i.ytimg.com/vi/${currentTrack.video_id}/mqdefault.jpg` : "");
+    const art = currentTrack.cover_url;
     try {
       ms.metadata = new window.MediaMetadata({
         title: currentTrack.track_name || "EchoMood",
@@ -945,28 +970,26 @@ export default function GlobalPlayer({
       else if (name === "seekforward") a.seek(a.position() + (details.seekOffset || 10));
       else a[name]?.();
     };
-    const handlers = { play: "play", pause: "pause", nexttrack: "next", previoustrack: "previous",
-      seekto: "seekto", seekbackward: "seekbackward", seekforward: "seekforward" };
     for (const [action, name] of Object.entries(handlers)) {
       // Party guests follow the host: no skipping or seeking from the lock screen either
       const allowed = !isGuest || action === "play" || action === "pause";
       try { ms.setActionHandler(action, allowed ? act(name) : null); } catch { /* action unsupported */ }
     }
-  }, [currentTrack, isGuest]);
+  }, [currentTrack, isGuest, isUpload]);
 
   useEffect(() => {
     const ms = typeof navigator !== "undefined" ? navigator.mediaSession : undefined;
-    if (!ms || !currentTrack) return;
+    if (!ms || !currentTrack || !isUpload) return;
     ms.playbackState = isPlaying ? "playing" : "paused";
-  }, [isPlaying, currentTrack]);
+  }, [isPlaying, currentTrack, isUpload]);
 
   // Keep the lock-screen progress bar in step (only when the numbers are valid)
   const wholeSecond = Math.floor(currentTime);
   useEffect(() => {
     const ms = typeof navigator !== "undefined" ? navigator.mediaSession : undefined;
-    if (!ms?.setPositionState || !(duration > 0) || wholeSecond > duration) return;
+    if (!isUpload || !ms?.setPositionState || !(duration > 0) || wholeSecond > duration) return;
     try { ms.setPositionState({ duration, position: wholeSecond, playbackRate: 1 }); } catch { /* ignore */ }
-  }, [duration, wholeSecond]);
+  }, [duration, wholeSecond, isUpload]);
 
   // Tell the page how much room the player (bar + docked video + DJ note) takes at the
   // bottom, so content is never hidden behind it. Exposed as the --player-space CSS variable.

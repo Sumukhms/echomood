@@ -1,14 +1,12 @@
 # ai-models/facial_analyzer.py
 import cv2
 from deepface import DeepFace
-from collections import deque, Counter
 import numpy as np
 import time
 
 class FacialEmotionAnalyzer:
-    def __init__(self, history_size=20, confidence_threshold=0.5):
-        self.emotion_history = deque(maxlen=history_size)
-        self.confidence_history = deque(maxlen=history_size)
+    # One analyzer serves every user, so it must never remember earlier photos.
+    def __init__(self, confidence_threshold=0.4):
         self.confidence_threshold = confidence_threshold
         
         # Emotion to mood mapping
@@ -30,22 +28,6 @@ class FacialEmotionAnalyzer:
     def map_emotion_to_mood(self, emotion):
         """Convert DeepFace emotion to standardized mood."""
         return self.emotion_to_mood.get(emotion, 'calm')
-    
-    def get_smoothed_emotion(self):
-        """Get most common emotion from history with confidence weighting."""
-        if not self.emotion_history:
-            return None
-        
-        # Weight emotions by their confidence scores
-        weighted_emotions = []
-        for emotion, confidence in zip(self.emotion_history, self.confidence_history):
-            # Add emotion multiple times based on confidence
-            weight = int(confidence * 10)
-            weighted_emotions.extend([emotion] * max(1, weight))
-        
-        # Get most common
-        most_common = Counter(weighted_emotions).most_common(1)
-        return most_common[0][0] if most_common else None
     
     def calculate_fps(self):
         """Calculate current FPS."""
@@ -100,7 +82,7 @@ class FacialEmotionAnalyzer:
         return frame
     
     def analyze_frame(self, frame):
-        """Analyze a single frame."""
+        """Read one photo. Without a visible face or a clear expression, success is False."""
         try:
             # --- START OF CHANGES ---
             
@@ -130,21 +112,14 @@ class FacialEmotionAnalyzer:
                 # Get confidence (probability of dominant emotion)
                 confidence = emotion_probs[dominant_emotion] / 100.0
                 
-                # Only add to history if confidence is high enough
-                if confidence >= self.confidence_threshold:
-                    self.emotion_history.append(dominant_emotion)
-                    self.confidence_history.append(confidence)
+                # DeepFace still scores the whole picture when it finds no face
+                if not first_face.get('face_confidence') or confidence < self.confidence_threshold:
+                    return {'success': False}
                 
-                # Get smoothed emotion
-                smoothed_emotion = self.get_smoothed_emotion()
-                if smoothed_emotion is None:
-                    smoothed_emotion = dominant_emotion
-                
-                # Map to mood
-                mood = self.map_emotion_to_mood(smoothed_emotion)
+                mood = self.map_emotion_to_mood(dominant_emotion)
                 
                 return {
-                    'emotion': smoothed_emotion,
+                    'emotion': dominant_emotion,
                     'mood': mood,
                     'confidence': confidence,
                     'region': region,
@@ -153,13 +128,13 @@ class FacialEmotionAnalyzer:
                 }
         
         except Exception as e:
-            pass
+            print(f"[Face] Error analyzing photo: {type(e).__name__}")
         
         return {'success': False}
 
 def run_facial_analyzer():
     """Main function to run the facial emotion analyzer."""
-    analyzer = FacialEmotionAnalyzer(history_size=20, confidence_threshold=0.4)
+    analyzer = FacialEmotionAnalyzer()
     
     cap = cv2.VideoCapture(0)
     

@@ -25,6 +25,7 @@ CONTEXTS = {
 
 
 def interpret(text, context, fallback):
+    """Mood (None when the text gives no clue) and languages asked for."""
     phrase = text.casefold().replace("-", " ")
     languages = [lang for lang in LANGUAGES if re.search(r"\b" + lang.lower() + r"\b", phrase)]
     mood = next((m for m, pattern in CONTEXTS.items() if re.search(pattern, phrase)), None)
@@ -33,7 +34,7 @@ def interpret(text, context, fallback):
     if not languages and (followup or mood or len(phrase.split()) < 4):
         languages = [lang for lang in LANGUAGES if lang in context.get("languages", [])]
     mood = mood or (tags[0] if tags else context.get("mood") if followup else fallback)
-    return mood if mood in POINTS else "calm", languages
+    return mood or None, languages
 
 
 def weekly_summary(rows, today):
@@ -228,6 +229,12 @@ def listening_pages(manager, catalog, analyzer):
         if fallback == "blocked":
             return jsonify(message="Try describing the music another way."), 400
         mood, langs = interpret(text, context, fallback)
+        felt = mood
+        if not felt and not langs:
+            return jsonify(message="I couldn't tell the mood from that. Pick one below, or say it another way."), 422
+        # Gentle songs for "angry" and for requests without a mood ("Play Kannada songs"),
+        # but the Journal only records what the person actually said they feel.
+        mood = felt if felt in POINTS else "calm"
         prefs = manager.get_user_profile(g.username).get("preferences", {})
         preferred = [lang for lang in LANGUAGES if lang in prefs.get("languages", [])]
         avoid = data.get("avoid", [])
@@ -240,7 +247,8 @@ def listening_pages(manager, catalog, analyzer):
         mix_id = uuid.uuid4().hex
         for track in tracks:
             track["mix_id"] = mix_id
-        manager.log_mood_history(g.username, mood, "text")
+        if felt:
+            manager.log_mood_history(g.username, felt, "text")
         return jsonify(tracks=tracks, explanation=reason, detected_mood=mood,
                        context={"mood": mood, "languages": langs})
     return api, mix

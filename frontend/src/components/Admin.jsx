@@ -43,6 +43,10 @@ export default function Admin() {
     ["Catalog videos", number(d.size), (d.growth == null ? "No baseline" : (d.growth>=0?"+":"")+number(d.growth)+" since first sample")+" · "+d.removed+" unavailable removed"],
     ["YouTube searches", number(d.searches)+" / 90", "Today · Pacific time"],
     ["Other YouTube reads", number(d.reads)+" / 9,000", "Today · Pacific time"],
+    ["Database size", d.server?.databaseMb == null ? "—" : d.server.databaseMb+" MB", "The free Atlas plan stops at 512 MB"],
+    ["Sign-up limits", !d.server ? "—" : d.server.addressPublic ? "Per visitor" : "Shared", !d.server ? "" : d.server.addressPublic
+      ? "Server sees you as "+d.server.address+". If that isn't your own IP, limits are shared by everyone."
+      : "Everyone shares 5 sign-ups an hour. Check AUTH_TRUSTED_PROXY_HOPS."],
   ];
   return <section className="ops" aria-label="Admin dashboard">
     <div className="room-title"><h1 className="section-title">Admin dashboard</h1>

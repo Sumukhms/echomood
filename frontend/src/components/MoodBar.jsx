@@ -38,7 +38,7 @@ export default function MoodBar({ userProfile, username, onResult }) {
     const mood = data?.detected_mood;
     const tracks = data?.tracks || [];
     if (!mood || mood === "CONTENT BLOCKED") {
-      setStatus("Couldn't read that one. Try describing it differently.");
+      setStatus(data?.message || "Couldn't read that one. Pick a mood below, or try describing it differently.");
       return;
     }
     if (tracks.length === 0) {
@@ -52,7 +52,7 @@ export default function MoodBar({ userProfile, username, onResult }) {
 
   const fail = (err) => {
     console.error("Mood analysis failed", err);
-    setStatus("The AI DJ is unreachable right now. Is the server running?");
+    setStatus(err.response?.data?.message || "The AI DJ is unreachable right now. Pick a mood below, or try again in a moment.");
   };
 
   // ── Text ────────────────────────────────────────────────────────────────

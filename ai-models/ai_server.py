@@ -69,6 +69,54 @@ app.register_blueprint(listening_api)
 print("AI Brain fully online.")
 
 
+# ── upload limits ─────────────────────────────────────────────────────────────
+MB = 1024 * 1024
+MAX_PHOTO_BYTES = 5 * MB
+MAX_PHOTO_PIXELS = 20_000_000
+MAX_VOICE_BYTES = 5 * MB
+MAX_VAULT_FILE_BYTES = 50 * MB
+# The free Atlas plan holds 512 MB for everything, so uploads must leave room for the app itself.
+VAULT_USER_BYTES = int(os.getenv("VAULT_USER_LIMIT_MB", "100")) * MB
+VAULT_TOTAL_BYTES = int(os.getenv("VAULT_TOTAL_LIMIT_MB", "300")) * MB
+VAULT_LOCK = Lock()  # one process: keeps "check the space, then store" together
+# Photo, voice and song analysis are heavy; a few at a time keeps the server answering others.
+ANALYSIS_SLOTS = BoundedSemaphore(2)
+
+
+def per_user(rule):
+    return limiter.limit(rule, key_func=lambda: g.username, exempt_when=lambda: request.method == "OPTIONS")
+
+
+def analyse(work, *args):
+    """Run heavy work in a free slot. Raises Busy when none frees up in time."""
+    if not ANALYSIS_SLOTS.acquire(timeout=15):
+        raise Busy
+    try:
+        return work(*args)
+    finally:
+        ANALYSIS_SLOTS.release()
+
+
+class Busy(Exception):
+    pass
+
+
+@app.errorhandler(Busy)
+def server_busy(_error):
+    message = "EchoMood is busy right now. Try again in a minute."
+    return jsonify(success=False, message=message, error=message), 503
+
+
+@app.errorhandler(413)
+def upload_too_large(_error):
+    return jsonify(success=False, message="That file is too large.", error="That file is too large."), 413
+
+
+def undetected(message):
+    """No guess is shown, played or saved to the Journal when a mood can't be read."""
+    return jsonify(status="success", detected_mood=None, undetected=True, message=message, tracks=[])
+
+
 def _parse_languages(form):
     """Parse languages from multipart form data — handles all encoding variants."""
     user_languages = form.getlist("languages")
@@ -266,7 +314,9 @@ def generate_ai_explanation(mood):
     return explanations.get(mood.lower(), f"I've curated these tracks to perfectly match your {mood} frequency.")
 
 @app.route("/api/analyze/voice", methods=["POST"])
+@per_user("30 per hour")
 def analyze_voice():
+    request.max_content_length = MAX_VOICE_BYTES
     if "audio" not in request.files:
         return jsonify({"error": "No audio file found"}), 400
 
@@ -278,13 +328,15 @@ def analyze_voice():
     print("Audio saved securely.")
 
     try:
-        detected_mood = voice_analyzer.analyze_file(file_path)
+        detected_mood = analyse(voice_analyzer.analyze_file, file_path)
     finally:
         if os.path.exists(file_path):
             os.remove(file_path)
 
     username = g.username
 
+    if detected_mood is None:
+        return undetected("We couldn't tell how you feel from that. Pick a mood below, or try again.")
     if detected_mood != "blocked":
         db_manager.log_mood_history(username, detected_mood, "voice")
 
@@ -312,6 +364,8 @@ def analyze_text():
     username = g.username
 
     detected_mood = voice_analyzer.analyze_text(text)
+    if detected_mood is None:
+        return undetected("We couldn't tell the mood from that. Pick one below, or say it another way.")
     if username and detected_mood != "blocked":
         db_manager.log_mood_history(username, detected_mood, "text")
 
@@ -324,29 +378,41 @@ def analyze_text():
     return jsonify({"status": "success", "detected_mood": detected_mood, "explanation": explanation, "tracks": catalog.prepare(songs)})
 
 
+def read_photo(data):
+    """Decoded photo, or None when it isn't a readable picture of a sensible size."""
+    import io
+    import cv2
+    import numpy as np
+    from PIL import Image
+    try:
+        with Image.open(io.BytesIO(data)) as image:  # reads only the header
+            if image.width * image.height > MAX_PHOTO_PIXELS:
+                return None
+    except Exception:
+        return None
+    return cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+
+
 @app.route("/api/analyze/face", methods=["POST"])
+@per_user("30 per hour")
 def analyze_face():
+    request.max_content_length = MAX_PHOTO_BYTES
     if "image" not in request.files:
         return jsonify({"error": "No image file found"}), 400
 
     image_file = request.files["image"]
     user_languages = _parse_languages(request.form)
 
-    import numpy as np
-    import cv2
-    nparr = np.frombuffer(image_file.read(), np.uint8)
-    frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+    frame = read_photo(image_file.read())
     if frame is None:
         return jsonify({"error": "Invalid image data — could not decode frame"}), 400
 
     username = g.username
 
-    result = get_face_analyzer().analyze_frame(frame)
+    result = analyse(lambda: get_face_analyzer().analyze_frame(frame))
     if not result.get("success"):
-        # Fallback: no face detected
-        detected_mood = "calm"
-    else:
-        detected_mood = result.get("mood", "calm")
+        return undetected("We couldn't read your expression. Pick a mood below, or try again in better light.")
+    detected_mood = result["mood"]
 
     db_manager.log_mood_history(username, detected_mood, "face")
 
@@ -382,11 +448,21 @@ def get_mood_history_route():
 
 # ── vault ─────────────────────────────────────────────────────────────────────
 
+def vault_space_error(username, size):
+    """Why this upload doesn't fit, or None when it does."""
+    if db_manager.vault_bytes(username) + size > VAULT_USER_BYTES:
+        return f"That goes over your {VAULT_USER_BYTES // MB} MB of upload space. Delete a song to make room."
+    if db_manager.vault_bytes() + size > VAULT_TOTAL_BYTES:
+        return "EchoMood's upload space is full right now, so new songs can't be added."
+    return None
+
+
 @app.route("/api/vault/upload", methods=["POST"])
+@per_user("20 per hour")
 def upload_to_vault():
     if db_manager.vault is None:
         return jsonify(error="Vault uploads require a MongoDB connection."), 503
-    request.max_content_length = 50 * 1024 * 1024
+    request.max_content_length = MAX_VAULT_FILE_BYTES
     if "audio" not in request.files:
         return jsonify({"error": "No audio file provided"}), 400
 
@@ -406,8 +482,12 @@ def upload_to_vault():
     with TemporaryDirectory(dir=app.config["UPLOAD_FOLDER"]) as folder:
         filepath = os.path.join(folder, unique_filename)
         audio_file.save(filepath)
+        size = os.path.getsize(filepath)
+        problem = vault_space_error(username, size)
+        if problem:
+            return jsonify(error=problem), 409
         import audio_tagger
-        detected_tags = audio_tagger.analyze_audio_mood(filepath)
+        detected_tags = analyse(audio_tagger.analyze_audio_mood, filepath)
         if detected_tags is None:
             return jsonify(error="Choose a readable, nonempty audio file."), 415
         metadata = {
@@ -420,7 +500,10 @@ def upload_to_vault():
             "uploaded_at": datetime.now(timezone.utc),
         }
         try:
-            with open(filepath, "rb") as source:
+            with VAULT_LOCK, open(filepath, "rb") as source:
+                problem = vault_space_error(username, size)  # another upload may have finished meanwhile
+                if problem:
+                    return jsonify(error=problem), 409
                 db_manager.store_vault_audio(source, unique_filename, metadata)
         except (GridFSError, PyMongoError):
             return jsonify(error="Vault storage unavailable. Please retry."), 503
@@ -452,7 +535,23 @@ def stream_vault_audio(filename):
 def get_vault_tracks():
     username = g.username
     tracks = db_manager.get_user_tracks(username)
-    return jsonify({"success": True, "tracks": tracks})
+    used = db_manager.vault_bytes(username) if db_manager.vault is not None else 0
+    return jsonify({"success": True, "tracks": tracks, "used_bytes": used, "limit_bytes": VAULT_USER_BYTES})
+
+
+@app.route("/api/vault/tracks/<filename>", methods=["DELETE"])
+def delete_vault_track(filename):
+    try:
+        deleted = db_manager.delete_vault_audio(g.username, filename)
+    except (GridFSError, PyMongoError):
+        return jsonify(error="Couldn't delete the song. Please retry."), 503
+    if not deleted:
+        return jsonify(error="Track not found"), 404
+    # Uploads from before GridFS live on disk; ownership was checked above
+    old_file = os.path.join(app.config["VAULT_FOLDER"], secure_filename(filename))
+    if os.path.isfile(old_file):
+        os.remove(old_file)
+    return jsonify(success=True)
 
 
 # ── global library ────────────────────────────────────────────────────────────

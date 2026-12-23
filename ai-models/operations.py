@@ -1,4 +1,5 @@
 """Private operational metrics. No raw error messages, URLs, recordings or song titles."""
+import ipaddress
 import hashlib
 import hmac
 import os
@@ -33,6 +34,20 @@ def is_admin(db, username, account=None, cached=False):
         _ADMIN_FLAGS.pop(next(iter(_ADMIN_FLAGS)), None)
     _ADMIN_FLAGS[username] = (time.monotonic() + _ADMIN_FLAG_SECONDS, result)
     return result
+
+
+def server_checks(db):
+    """What the owner can't see from outside: database size and whose address the limits count."""
+    try:
+        stats = db.command("dbStats")
+        used = round((stats["dataSize"] + stats["indexSize"]) / 1024 / 1024, 1)
+    except Exception:  # not available on every database
+        used = None
+    try:
+        public = ipaddress.ip_address(request.remote_addr or "").is_global
+    except ValueError:
+        public = False
+    return dict(databaseMb=used, address=request.remote_addr, addressPublic=public)
 
 
 def operations(db, catalog, limiter):
@@ -130,6 +145,7 @@ def operations(db, catalog, limiter):
             samples=totals["samples"], moods=moods.most_common(6), languages=languages.most_common(6),
             errors=errors.most_common(12), ratings=Counter(ratings.values()), size=size,
             growth=size-sizes[0] if sizes else None, removed=sum(s.get("removed", 0) for s in samples),
+            server=server_checks(db),
             searches=budget.get("count", 0), reads=budget.get("list_units", 0))
 
     return api

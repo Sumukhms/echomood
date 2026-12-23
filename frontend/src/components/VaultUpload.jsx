@@ -49,7 +49,7 @@ export default function VaultUpload({ username }) {
     } catch (error) {
       const message = error.response?.status === 413
         ? "Choose an audio file under 50 MB."
-        : error.response?.data?.error || "Upload failed. Please try again.";
+        : error.response?.data?.error || error.response?.data?.message || "Upload failed. Please try again.";
       toast.error(message);
       setStatus("error");
     }
