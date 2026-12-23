@@ -2,6 +2,9 @@ import { useState, useEffect } from 'react';
 import axios from 'axios';
 import { djVoiceOn, setDjVoice } from '../usage';
 
+import { readSession, saveSession } from "../api";
+import { toast } from "../toast";
+import { Legal } from "./GuestHome";
 import { SharingControl } from "./Admin";
 import { LANGUAGES } from "./languages";
 
@@ -56,6 +59,87 @@ function RecoveryCodeSettings() {
         </form>
       )}
       {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
+    </section>
+  );
+}
+
+function YourData({ username, onDeleted }) {
+  const [asking, setAsking] = useState(false);
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState("");
+
+  const signOutOthers = async () => {
+    setBusy("others");
+    try {
+      const { data } = await axios.post("http://localhost:5000/api/auth/sign_out_others", { remember: !!readSession()?.refresh });
+      saveSession({ username, token: data.token, ...(data.refresh && { refresh: data.refresh }) });
+      toast.success("Signed out everywhere else");
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Couldn't sign out the other devices. Try again.");
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const download = async () => {
+    setBusy("download");
+    try {
+      const { data } = await axios.get("http://localhost:5000/api/account/export", { responseType: "blob" });
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(data);
+      link.download = "echomood-data.json";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+    } catch {
+      toast.error("Couldn't prepare your data. Try again in a moment.");
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const remove = async (event) => {
+    event.preventDefault();
+    setBusy("delete");
+    setError("");
+    try {
+      await axios.post("http://localhost:5000/api/account/delete", { password });
+      Object.keys(localStorage).filter((key) => key.startsWith("echomood_") && key.endsWith("_" + username))
+        .forEach((key) => localStorage.removeItem(key));
+      toast.success("Your account and data are deleted.");
+      onDeleted();
+    } catch (err) {
+      setError(err.response?.data?.message || "Couldn't delete the account. Try again.");
+      setBusy("");
+    }
+  };
+
+  return (
+    <section className="card-pad space-y-5">
+      <h2 className="section-title">Your account and data</h2>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-zinc-300 max-w-md">Lost a phone, or used a shared computer?</p>
+        <button type="button" className="btn-secondary" disabled={!!busy} onClick={signOutOthers}>{busy === "others" ? "Signing out…" : "Sign out other devices"}</button>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-zinc-300 max-w-md">Get a file with your moods, likes, playlists and listening. Uploaded audio itself isn&apos;t included.</p>
+        <button type="button" className="btn-secondary" disabled={!!busy} onClick={download}>{busy === "download" ? "Preparing…" : "Download my data"}</button>
+      </div>
+      {!asking ? (
+        <button type="button" className="text-sm text-red-400 underline" onClick={() => setAsking(true)}>Delete my account</button>
+      ) : (
+        <form onSubmit={remove} className="rounded-xl border border-red-400/30 p-4 space-y-3">
+          <p className="text-sm text-white">This deletes your account, moods, likes, playlists, uploads and shared links right away. <strong>It can&apos;t be undone.</strong></p>
+          <label className="label block">Your password
+            <input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} className="input mt-1" />
+          </label>
+          {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
+          <div className="flex flex-wrap gap-2">
+            <button className="btn-danger px-4 py-2" disabled={!!busy}>{busy === "delete" ? "Deleting…" : "Delete everything"}</button>
+            <button type="button" className="btn-secondary px-4 py-2" onClick={() => { setAsking(false); setPassword(""); setError(""); }}>Cancel</button>
+          </div>
+        </form>
+      )}
     </section>
   );
 }
@@ -283,6 +367,7 @@ export default function Profile({ username, userProfile, onProfileUpdate, onLogo
       </button>
 
       <RecoveryCodeSettings />
+      <YourData username={username} onDeleted={onLogout} />
 
       <button
         onClick={onLogout}
@@ -290,6 +375,7 @@ export default function Profile({ username, userProfile, onProfileUpdate, onLogo
       >
         Log out
       </button>
+      <Legal />
     </div>
   );
 }

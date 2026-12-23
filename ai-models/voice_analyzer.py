@@ -1,11 +1,15 @@
 import os
+import re
 import shutil
 import speech_recognition as sr
 from pydub import AudioSegment
 
+from mood_words import translate
 from support import needs_support
 
 
+SPEECH = {"English": "en-IN", "Hindi": "hi-IN", "Kannada": "kn-IN", "Tamil": "ta-IN", "Telugu": "te-IN",
+          "Malayalam": "ml-IN", "Punjabi": "pa-Guru-IN"}
 MAX_SECONDS = 20  # the app records 8 seconds; never decode or send more than this
 
 
@@ -37,17 +41,17 @@ class VoiceEmotionAnalyzer:
                       "furious", "heavy", "hard", "aggressive"],
             "energetic": ["energetic", "energy", "hype", "pump", "gym", "workout",
                           "fast", "intense", "excited", "up", "beast"],
-            "calm": ["relax", "chill", "calm", "peace", "slow", "quiet", "lofi",
+            "calm": ["relax", "relaxed", "chill", "calm", "peace", "slow", "quiet", "lofi",
                      "mellow", "soothing", "zen"],
             "romantic": ["love", "romantic", "date", "crush", "heart", "sweet",
                          "couple", "beautiful", "affection"],
             "nostalgic": ["nostalgic", "memory", "old", "throwback", "classic",
                           "retro", "childhood", "past", "90s", "80s", "2000s"],
-            "focused": ["focus", "study", "work", "concentrate", "deep", "coding",
+            "focused": ["focus", "focused", "study", "work", "concentrate", "deep", "coding",
                         "reading", "programming", "task"],
             "party": ["party", "club", "dance", "dj", "weekend", "lit", "crazy",
                       "celebration", "drinks"],
-            "sleepy": ["sleep", "tired", "bed", "dream", "nap", "lullaby", "snooze",
+            "sleepy": ["sleep", "sleepy", "tired", "bed", "dream", "nap", "lullaby", "snooze",
                        "night"],
         }
 
@@ -60,7 +64,7 @@ class VoiceEmotionAnalyzer:
         if needs_support(transcription):
             return "support"  # say nothing in the logs
 
-        words = set(transcription.lower().split())
+        words = set(re.findall(r"\w+", translate(transcription)))
 
         if words & self.nsfw_blacklist:
             print("🚨 SAFETY ALERT: Inappropriate content detected. Blocking request.")
@@ -88,7 +92,7 @@ class VoiceEmotionAnalyzer:
             return None
         return self._analyze_transcription(text)
 
-    def analyze_file(self, file_path: str) -> str | None:
+    def analyze_file(self, file_path: str, language: str = "English") -> str | None:
         """Mood heard in the recording, "blocked", "support", or None when it can't be told."""
         print(f"\n[Voice] Processing audio: {file_path}")
         wav_path = file_path.replace(".webm", ".wav")
@@ -104,7 +108,8 @@ class VoiceEmotionAnalyzer:
 
             try:
                 print("[Voice] Transcribing...")
-                transcription = self.recognizer.recognize_google(audio_data).lower()
+                transcription = self.recognizer.recognize_google(
+                    audio_data, language=SPEECH.get(language, "en-IN")).lower()
                 return self._analyze_transcription(transcription)
             except sr.UnknownValueError:
                 print("[Voice] Silence or unintelligible audio.")

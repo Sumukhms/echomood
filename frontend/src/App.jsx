@@ -4,6 +4,8 @@ import { homeGet, clearSession, readSession, sessionExpiredEvent } from "./api";
 const Onboarding = lazy(() => import("./components/Onboarding"));
 import GlobalPlayer from "./components/GlobalPlayer";
 import AuthScreen from "./components/AuthScreen";
+import GuestHome from "./components/GuestHome";
+import SharedMix from "./components/SharedMix";
 import Home from "./components/Home";
 import Sidebar from "./components/Sidebar";
 const Profile = lazy(() => import("./components/Profile"));
@@ -14,7 +16,8 @@ import Toaster from "./components/Toaster";
 import ConnectionStatus from "./components/ConnectionStatus";
 const SearchPage = lazy(() => import("./components/SearchPage"));
 import { NAV_ITEMS } from "./components/navItems";
-import { toast, copyWithToast } from "./toast";
+import { toast, copyWithToast, shareOrCopy } from "./toast";
+import { inviteLink } from "./shareMix";
 
 // Normalise so GlobalPlayer always reads .file_url
 function normaliseTrack(t) {
@@ -98,6 +101,31 @@ export default function App() {
   const [currentTrackIndex, setCurrentTrackIndex] = useState(0);
   const [isEndlessSession, setIsEndlessSession] = useState(false);
   const [sessionMood, setSessionMood] = useState(null);
+  const [sessionMoment, setSessionMoment] = useState(null); // "commute", "gym"… while one is playing
+
+  // Links that open something: /m/<id> is a shared mix, /join/<code> a listening room
+  const [sharedMixId, setSharedMixId] = useState(() => window.location.pathname.match(/^\/m\/([\w-]+)$/)?.[1] || null);
+  const [invite, setInvite] = useState(() => window.location.pathname.match(/^\/join\/(\w{6})$/)?.[1].toUpperCase() || null);
+  const closeSharedMix = () => {
+    setSharedMixId(null);
+    window.history.replaceState({}, "", "/");
+  };
+
+  // Listening without an account
+  const [guestLanguages, setGuestLanguages] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("echomood_guest_languages")) || ["Hindi"]; } catch { return ["Hindi"]; }
+  });
+  // Set while the sign-in screen is open: which form, and why it was asked for
+  const [signIn, setSignIn] = useState(() => {
+    if (invite) return { mode: "register", note: `Create a free account or log in to join room ${invite}.` };
+    if (new URLSearchParams(window.location.search).has("play")) return { mode: "register", note: "Create a free account or log in to hear this song." };
+    return null;
+  });
+  useEffect(() => {
+    const ask = (e) => setSignIn({ mode: "register", note: e.detail });
+    window.addEventListener("echomood:need-account", ask);
+    return () => window.removeEventListener("echomood:need-account", ask);
+  }, []);
 
   // Party Session State
   const [partyCode, setPartyCode] = useState(null);
@@ -172,6 +200,7 @@ export default function App() {
 
   // Remove ?play= from the address bar once read, so a reload doesn't replay it
   useEffect(() => {
+    if (/^\/(m|join)\//.test(window.location.pathname)) countVisit("link");
     if (new URLSearchParams(window.location.search).has("play")) {
       countVisit("link");
       window.history.replaceState({}, document.title, window.location.pathname);
@@ -216,6 +245,8 @@ export default function App() {
     setVisited({});
     setUserProfile(null);
     setQueue([]);
+    setSignIn(null);
+    setSessionMoment(null);
     setAiExplanation(null);
     setDetectedMood(null);
     setActiveTab("home");
@@ -229,8 +260,12 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    window.addEventListener(sessionExpiredEvent, handleLogout);
-    return () => window.removeEventListener(sessionExpiredEvent, handleLogout);
+    const onExpired = () => {
+      handleLogout();
+      setSignIn({ mode: "login", note: "You've been signed out. Log in to carry on." });
+    };
+    window.addEventListener(sessionExpiredEvent, onExpired);
+    return () => window.removeEventListener(sessionExpiredEvent, onExpired);
   }, [handleLogout]);
 
   const playTrack = (trackList, startIndex, options = {}) => {
@@ -244,6 +279,7 @@ export default function App() {
     setCurrentTrackIndex(safeIndex);
     setIsEndlessSession(!!options.isEndless);
     setSessionMood(options.seedMood || null);
+    setSessionMoment(options.moment || null);
     const point = MOOD_POINTS[options.seedMood];
     if (point) {
       setDjEnergy(point[0]);
@@ -252,6 +288,10 @@ export default function App() {
     // The AI DJ note belongs to the mix it introduced; drop it when something else plays
     if (!options.keepDjNote) setAiExplanation(null);
   };
+
+  const requestMix = ({ seed_mood, previous, ...rest }) => currentUser
+    ? axios.post("http://localhost:5000/api/radio/next", { seed_mood, previous, ...rest })
+    : axios.post("http://localhost:5000/api/guest/mix", { mood: seed_mood, languages: guestLanguages, previous });
 
   const playNext = async () => {
     if (isShuffle && queue.length > 1) {
@@ -273,9 +313,9 @@ export default function App() {
       const currentTrack = queue[currentTrackIndex];
       const currentMood = sessionMood || currentTrack?.mood || (currentTrack?.mood_tags ? currentTrack.mood_tags[0] : "calm");
       try {
-        const res = await axios.post("http://localhost:5000/api/radio/next", {
-          username: currentUser?.username,
+        const res = await requestMix({
           seed_mood: currentMood,
+          moment: sessionMoment,
           previous: queue.slice(-30).map(t => t.file_url),
           seed_source: currentTrack?.source || ""
         });
@@ -410,8 +450,6 @@ export default function App() {
     }
   }, [partyCode, isHost, queue, currentTrackIndex, currentUser]);
 
-  if (!currentUser) return <AuthScreen setAuth={setCurrentUser} />;
-
   const isDashboard = systemActive === true;
   const currentTrack = queue[currentTrackIndex] || null;
 
@@ -422,18 +460,19 @@ export default function App() {
   };
 
   // One-tap mood radio, shared by Home chips, Search tiles and "Your vibe lately"
-  const startMoodRadio = async (mood, { checkIn = false } = {}) => {
+  const startMoodRadio = async (mood, { checkIn = false, moment = null } = {}) => {
     if (radioLoadingMood) return;
-    setRadioLoadingMood(mood);
+    setRadioLoadingMood(moment || mood);
     try {
-      const res = await axios.post("http://localhost:5000/api/radio/next", {
-        username: currentUser?.username,
+      const res = await requestMix({
         seed_mood: mood,
+        moment,
         check_in: checkIn, // a mood tapped on Home also goes in the Journal
       });
       if (checkIn) window.dispatchEvent(new Event("moodLogged"));
       if (res.data?.success && res.data.tracks?.length > 0) {
-        playTrack(res.data.tracks, 0, { isEndless: true, seedMood: mood });
+        playTrack(res.data.tracks, 0, { isEndless: true, seedMood: mood, moment });
+        if (!currentUser) countVisit("guest_play");
         setDetectedMood(mood);
       } else {
         toast.error("No songs came back for that mood. Try another one.");
@@ -445,6 +484,55 @@ export default function App() {
       setRadioLoadingMood(null);
     }
   };
+
+  const closeSignIn = () => {
+    setSignIn(null);
+    setPendingPlay(null);
+    if (invite) {
+      setInvite(null);
+      window.history.replaceState({}, "", "/");
+    }
+  };
+
+  const sharedMix = sharedMixId && (
+    <SharedMix id={sharedMixId} onClose={closeSharedMix} onPlay={(track, tracks) => handlePlay(track, tracks)} />
+  );
+
+  if (!currentUser) {
+    return (
+      <>
+        <GuestHome
+          languages={guestLanguages}
+          onLanguages={(next) => { setGuestLanguages(next); localStorage.setItem("echomood_guest_languages", JSON.stringify(next)); }}
+          onMood={(mood) => startMoodRadio(mood)}
+          loadingMood={radioLoadingMood}
+          onSignIn={(mode) => setSignIn({ mode, note: "" })}
+        >{sharedMix}</GuestHome>
+        <GlobalPlayer
+          queue={queue}
+          currentTrackIndex={currentTrackIndex}
+          playNext={playNext}
+          playPrevious={playPrevious}
+          isShuffle={isShuffle}
+          setIsShuffle={setIsShuffle}
+          repeatMode={repeatMode}
+          setRepeatMode={setRepeatMode}
+          playTrackAtIndex={playTrackAtIndex}
+          removeFromQueue={removeFromQueue}
+          isEndlessSession={isEndlessSession}
+          covered={!!signIn}
+          hasNav={false}
+        />
+        {signIn && (
+          <div className="fixed inset-0 z-[80] overflow-y-auto bg-zinc-950" role="dialog" aria-modal="true" aria-label="Sign in">
+            <AuthScreen setAuth={setCurrentUser} initialMode={signIn.mode} note={signIn.note} onClose={closeSignIn} />
+          </div>
+        )}
+        <Toaster />
+        <ConnectionStatus />
+      </>
+    );
+  }
 
   // ── Party Mode panel ────────────────────────────────────────────────────────
   const fetchDJTracksForParty = async (energy, vibe) => {
@@ -496,17 +584,17 @@ export default function App() {
     }
   };
 
-  const joinParty = async () => {
-    if (!joinCode.trim()) return;
+  const joinParty = async (code = joinCode) => {
+    if (!code.trim()) return;
     setPartyLoading(true);
     setPartyError("");
     try {
       const res = await axios.post("http://localhost:5000/api/party/join", {
         username: currentUser?.username,
-        code: joinCode.trim().toUpperCase()
+        code: code.trim().toUpperCase()
       });
       if (res.data?.success) {
-        setPartyCode(joinCode.trim().toUpperCase());
+        setPartyCode(code.trim().toUpperCase());
         const session = res.data.session;
         setIsHost(session.host === currentUser?.username);
         setPartyGuests(session.guests || []);
@@ -518,6 +606,16 @@ export default function App() {
       setPartyLoading(false);
       setJoinCode("");
     }
+  };
+
+  const clearInvite = () => {
+    setInvite(null);
+    window.history.replaceState({}, "", "/");
+  };
+  const partyOpen = showParty || (!!invite && systemActive);
+  const closeParty = () => {
+    setShowParty(false);
+    if (invite) clearInvite();
   };
 
   const leaveParty = () => {
@@ -648,6 +746,13 @@ export default function App() {
               </div>
             )}
 
+            {invite && !partyCode && (
+              <div className="mb-6 max-w-sm mx-auto text-center">
+                <p className="text-white mb-3">You&apos;re invited to room <strong>{invite}</strong></p>
+                <button onClick={() => { setShowParty(true); joinParty(invite); clearInvite(); }} disabled={partyLoading} className="btn-primary w-full py-3">Join room</button>
+              </div>
+            )}
+
             {!partyCode ? (
               /* ── No active party: Create or Join ─── */
               <div className="space-y-6 max-w-sm mx-auto">
@@ -675,7 +780,7 @@ export default function App() {
                     className="flex-1 input py-3.5 text-center text-xl tracking-[0.4em] font-bold uppercase placeholder:text-zinc-700 placeholder:tracking-widest placeholder:text-sm placeholder:font-normal focus:outline-none transition-all"
                   />
                   <button
-                    onClick={joinParty}
+                    onClick={() => joinParty()}
                     disabled={partyLoading || !joinCode.trim()}
                     className="px-8 py-4 bg-white/10 text-white font-semibold rounded-2xl hover:bg-white/20 border border-white/5 transition-all disabled:opacity-50"
                   >
@@ -711,17 +816,23 @@ export default function App() {
                   )}
 
                   {/* Room Info Header */}
-                  <div className="card p-5 flex items-center justify-between">
+                  <div className="card p-5 flex flex-wrap items-center justify-between gap-4">
                     <div>
                       <p className="eyebrow mb-1">{isHost ? 'Your Room' : 'Connected to Room'}</p>
-                      <div className="flex items-center gap-3">
-                        <p className="text-4xl font-black tracking-[0.3em] text-white">{partyCode}</p>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <p className="text-3xl sm:text-4xl font-black tracking-[0.2em] sm:tracking-[0.3em] text-white">{partyCode}</p>
                         <button 
                           onClick={() => copyWithToast(partyCode, "Room code copied")}
                           className="p-2 bg-white/5 hover:bg-white/10 rounded-lg transition-colors border border-white/10"
                           title="Copy Code" aria-label="Copy Code"
                         >
                           <svg className="w-4 h-4 text-zinc-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
+                        </button>
+                        <button
+                          onClick={() => shareOrCopy({ title: "Listen with me on EchoMood", text: `Join my room ${partyCode} on EchoMood`, url: inviteLink(partyCode) })}
+                          className="btn-secondary px-3 py-2 text-xs"
+                        >
+                          Invite
                         </button>
                       </div>
                     </div>
@@ -1013,6 +1124,7 @@ export default function App() {
               </div>
             </div>
 
+            {sharedMix && <div className="max-w-3xl mx-auto mb-8">{sharedMix}</div>}
             {/* Each page has its own ErrorBoundary: one breaking must not stop the music or the others */}
             {activeTab === "admin" && adminUser === currentUser.username && <ErrorBoundary compact><Suspense fallback={<p role="status">Loading...</p>}><Admin /></Suspense></ErrorBoundary>}
             {/* Panels stay mounted so each keeps its state when you switch */}
@@ -1025,7 +1137,7 @@ export default function App() {
                 onStartMoodRadio={startMoodRadio}
                 radioLoadingMood={radioLoadingMood}
                 currentTrack={currentTrack}
-                nowMood={isEndlessSession ? sessionMood : null}
+                nowMood={isEndlessSession && !sessionMoment ? sessionMood : null}
                 onTuneMix={tuneMix}
                 tuneTargets={tuneTargets}
                 tuneLoading={!!radioLoadingMood}
@@ -1085,11 +1197,11 @@ export default function App() {
         </nav>
       )}
 
-      {showParty && (
-        <div className="fixed inset-0 z-[70] flex items-start sm:items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-6 overflow-y-auto" onClick={() => setShowParty(false)}>
+      {partyOpen && (
+        <div className="fixed inset-0 z-[70] flex items-start sm:items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-6 overflow-y-auto" onClick={closeParty}>
           <div className="relative w-full max-w-4xl my-auto" onClick={(e) => e.stopPropagation()}>
             <button
-              onClick={() => setShowParty(false)}
+              onClick={closeParty}
               className="absolute -top-1 right-1 sm:top-3 sm:right-3 z-10 w-9 h-9 rounded-full bg-white/10 text-white hover:bg-white/20"
               aria-label="Close"
             >

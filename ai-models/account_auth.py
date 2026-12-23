@@ -14,7 +14,8 @@ ISSUER = "echomood-api"
 AUDIENCE = "echomood-web"
 SESSION_DURATION = timedelta(hours=8)
 PUBLIC_API = {"health_check", "proxy_audio", "account.register", "account.login", "account.reset_password",
-              "operations.visit"}
+              "operations.visit", "account.refresh", "account.logout", "guest.mix", "guest.shared"}
+TERMS_VERSION = "2026-12"  # change when the terms or privacy page change in a way people must accept
 
 
 def credentials():
@@ -54,7 +55,11 @@ def configure_account_auth(app, users):
     )
     routes = Blueprint("account", __name__, url_prefix="/api/auth")
 
-    def session_response(username, version, **extra):
+    def session_response(username, version, remember=False, **extra):
+        """An 8-hour token, plus a longer-lived key when the person asked to stay signed in.
+        The key is stored hashed and can be cancelled from the server at any time."""
+        if remember:
+            extra["refresh"] = users.start_session(username, version)
         now = datetime.now(timezone.utc)
         token = jwt.encode({
             "sub": username, "ver": version, "iss": ISSUER, "aud": AUDIENCE,
@@ -108,10 +113,12 @@ def configure_account_auth(app, users):
             return failure("Enter a username of 1 to 128 characters.", 400)
         if not 15 <= len(password) <= 128:
             return failure("Use a password of 15 to 128 characters.", 400)
+        if payload.get("adult") is not True:
+            return failure("Confirm that you are 18 or older and accept the terms.", 400)
         code = secrets.token_urlsafe(32)
-        if not users.register_user(username, password, recovery_digest(code)):
+        if not users.register_user(username, password, recovery_digest(code), terms=TERMS_VERSION):
             return failure("Username already exists.", 409)
-        return session_response(username, "0", recovery_code=code)
+        return session_response(username, "0", remember=payload.get("remember") is True, recovery_code=code)
 
     @routes.post("/login")
     @limiter.limit("30 per minute")
@@ -125,7 +132,28 @@ def configure_account_auth(app, users):
         user = users.verify_user(username, password)
         if not user:
             return failure("Invalid username or password.", 401)
-        return session_response(username, user.get("auth_version", "0"))
+        return session_response(username, user.get("auth_version", "0"), remember=payload.get("remember") is True)
+
+    @routes.post("/refresh")
+    @limiter.limit("60 per minute", exempt_when=lambda: request.method == "OPTIONS")
+    def refresh():
+        session = users.resume_session(field(credentials(), "refresh"))
+        if not session:
+            return failure("Your session has expired or is invalid. Sign in again.", 401)
+        return session_response(*session)
+
+    @routes.post("/logout")
+    @limiter.limit("60 per minute", exempt_when=lambda: request.method == "OPTIONS")
+    def logout():
+        users.end_session(field(credentials(), "refresh"))
+        return jsonify(success=True)
+
+    @routes.post("/sign_out_others")
+    @limiter.limit("20 per hour", key_func=lambda: g.username, exempt_when=lambda: request.method == "OPTIONS")
+    def sign_out_others():
+        """Cancels every session, then gives this device a new one."""
+        version = users.end_all_sessions(g.username)
+        return session_response(g.username, version, remember=credentials().get("remember") is True)
 
     @routes.post("/reset_password")
     @limiter.limit("10 per hour")

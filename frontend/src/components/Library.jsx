@@ -3,7 +3,8 @@ import axios from 'axios';
 import VaultUpload from './VaultUpload';
 import VaultGallery from './VaultGallery';
 import { PlaylistImport, SongCatalog } from './MusicDiscovery';
-import { toast, shareOrCopy } from "../toast";
+import { toast } from "../toast";
+import { shareMix } from "../shareMix";
 
 const TABS = [
   { id: 'playlists', label: 'Playlists' },
@@ -229,11 +230,7 @@ export default function Library({ currentUser, onPlayTrack, enabled = true }) {
           </button>
           <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <button
-              onClick={() => shareOrCopy({
-                title: `Listen to ${name} on EchoMood`,
-                text: "Check out this playlist I'm vibing to!",
-                url: `${window.location.origin}/?play=${encodeURIComponent(tracks[0]?.track_name || name)}`,
-              })}
+              onClick={() => shareMix({ name, tracks })}
               className="btn-secondary px-3 py-2 text-xs"
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M16 6l-4-4-4 4M12 2v13"/></svg>

@@ -37,7 +37,7 @@ class OperationsTests(unittest.TestCase):
                                             "enabled": True})
 
     def register(self, username):
-        response = self.client.post("/api/auth/register", json=dict(username=username, password="random-password-test"))
+        response = self.client.post("/api/auth/register", json=dict(username=username, password="random-password-test", adult=True))
         return {"Authorization": "Bearer "+response.json["token"]}
 
     def test_gate(self):
@@ -94,7 +94,7 @@ class ApplicationTests(unittest.TestCase):
             api.testing = True
             client = api.test_client()
             self.assertEqual(client.get("/api/health").status_code, 200)
-            token = client.post("/api/auth/register", json=dict(username="viewer",password="abcdefgh12345678")).json["token"]
+            token = client.post("/api/auth/register", json=dict(username="viewer",password="abcdefgh12345678", adult=True)).json["token"]
             auth = {"Authorization":"Bearer "+token}
             self.assertFalse(client.get("/api/profile", headers=auth).json["admin"])
             users.db.dashboard_admins.insert_one(dict(_id=users.users.find_one()["_id"],enabled=True))

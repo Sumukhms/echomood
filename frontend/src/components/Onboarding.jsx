@@ -5,7 +5,9 @@ import { toast } from "../toast";
 import { LANGUAGES } from "./languages";
 
 export default function Onboarding({ onComplete, username }) {
-  const [selectedLanguages, setSelectedLanguages] = useState([]);
+  const [selectedLanguages, setSelectedLanguages] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("echomood_guest_languages")) || []; } catch { return []; }
+  });
 
   const [isSaving, setIsSaving] = useState(false);
 

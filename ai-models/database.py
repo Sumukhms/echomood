@@ -7,7 +7,8 @@ from threading import Lock
 from urllib.parse import urlsplit
 from pymongo import MongoClient
 from pymongo.errors import DuplicateKeyError
-from datetime import datetime
+from datetime import datetime, timedelta
+import hashlib
 from dotenv import load_dotenv
 from werkzeug.security import generate_password_hash, check_password_hash
 from bson import ObjectId
@@ -20,6 +21,9 @@ load_dotenv()
 # Every write to a user record below clears that user's entry.
 SESSION_CACHE_SECONDS = 60
 SESSION_CACHE_SIZE = 1024
+# "Keep me signed in" lasts this long after the last visit, and never beyond the maximum
+STAY_SIGNED_IN = timedelta(days=30)
+STAY_SIGNED_IN_MAX = timedelta(days=180)
 
 
 class MongoManager:
@@ -63,6 +67,8 @@ class MongoManager:
             self.vault = GridFS(self.db, collection="vault_audio")
             self.db["vault_audio.files"].create_index("metadata.user_id")
             self.users.create_index("username", unique=True)
+            self.db["sessions"].create_index("username")
+            self.db["sessions"].create_index("expires", expireAfterSeconds=0)
             self.favorites.create_index([("username", 1), ("added_at", -1)])
             self.playlists.create_index("user_id")
             self.feedback.create_index([("username", 1), ("action", 1), ("mood", 1)])
@@ -70,7 +76,7 @@ class MongoManager:
 
     # ── auth ──────────────────────────────────────────────────────────────────
 
-    def register_user(self, username, password, recovery_hash):
+    def register_user(self, username, password, recovery_hash, terms=None):
         password_hash = generate_password_hash(password)
         with self.registration_lock:
             if self.users.find_one({"username": username}):
@@ -81,6 +87,7 @@ class MongoManager:
                     "password_hash": password_hash,
                     "recovery_hash": recovery_hash,
                     "created_at": datetime.utcnow(),
+                    **({"terms": {"version": terms, "adult": True, "at": datetime.utcnow()}} if terms else {}),
                 })
             except DuplicateKeyError:
                 return False
@@ -97,7 +104,38 @@ class MongoManager:
             "auth_version": secrets.token_hex(16),
         }})
         self.invalidate_session(username)  # old sessions must stop working at once
+        self.db["sessions"].delete_many({"username": username})
         return result.modified_count == 1
+
+    # Remembered sign-ins: only a hash of the key is stored, so a copy of the database can't sign in.
+    def start_session(self, username, version):
+        key, now = secrets.token_urlsafe(32), datetime.utcnow()
+        self.db["sessions"].insert_one({"_id": hashlib.sha256(key.encode()).hexdigest(), "username": username,
+                                        "version": version, "created": now, "expires": now + STAY_SIGNED_IN})
+        return key
+
+    def resume_session(self, key):
+        """(username, version) for a valid key, whose time then starts again. None otherwise."""
+        identifier, now = hashlib.sha256((key or "").encode()).hexdigest(), datetime.utcnow()
+        session = self.db["sessions"].find_one({"_id": identifier})
+        if not session:
+            return None
+        if session["expires"] <= now or self.get_auth_version(session["username"]) != session["version"]:
+            self.db["sessions"].delete_one({"_id": identifier})
+            return None
+        expires = min(now + STAY_SIGNED_IN, session["created"] + STAY_SIGNED_IN_MAX)
+        self.db["sessions"].update_one({"_id": identifier}, {"$set": {"expires": expires}})
+        return session["username"], session["version"]
+
+    def end_session(self, key):
+        self.db["sessions"].delete_one({"_id": hashlib.sha256((key or "").encode()).hexdigest()})
+
+    def end_all_sessions(self, username):
+        version = secrets.token_hex(16)
+        self.users.update_one({"username": username}, {"$set": {"auth_version": version}})
+        self.db["sessions"].delete_many({"username": username})
+        self.invalidate_session(username)
+        return version
 
     def session_account(self, username):
         cache, lock = self._session_store()
@@ -478,6 +516,15 @@ class MongoManager:
             "timestamp": datetime.utcnow()
         })
         return True
+
+    def correct_mood(self, username, mood):
+        """Fix the latest reading (typed, spoken or camera) from the last half hour. Returns its source."""
+        latest = next(iter(self.db["mood_history"].find({"username": username}).sort("timestamp", -1).limit(1)), None)
+        if (not latest or latest.get("source") not in ("text", "voice", "face")
+                or latest["timestamp"] < datetime.utcnow() - timedelta(minutes=30)):
+            return None
+        self.db["mood_history"].update_one({"_id": latest["_id"]}, {"$set": {"mood": mood}})
+        return latest["source"]
 
     def get_mood_history(self, username, limit=50):
         username = (username or "").strip()

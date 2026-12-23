@@ -36,6 +36,11 @@ def is_admin(db, username, account=None, cached=False):
     return result
 
 
+def visitor_id(username):
+    """The coded identifier used in daily usage counts."""
+    return hmac.new(os.environ["JWT_SECRET"].encode(), ("usage-v1:" + username).encode(), hashlib.sha256).hexdigest()
+
+
 def tally(db, name):
     """Count an event for the day with nothing about who did it."""
     now = datetime.utcnow()
@@ -87,7 +92,7 @@ def operations(db, catalog, limiter):
     def visit():
         """Signed-out visitors: a bare daily count of sign-in screens and shared links opened."""
         data = request.get_json(silent=True)
-        if not isinstance(data, dict) or data.get("kind") not in ("door", "link"):
+        if not isinstance(data, dict) or data.get("kind") not in ("door", "link", "guest", "guest_play"):
             return jsonify(message="Invalid event"), 400
         tally(db, data["kind"])
         return "", 204
@@ -103,8 +108,7 @@ def operations(db, catalog, limiter):
             fault(kind)
             return "", 204
         now = datetime.utcnow()
-        visitor = hmac.new(os.environ["JWT_SECRET"].encode(),
-                           ("usage-v1:"+g.username).encode(), hashlib.sha256).hexdigest()
+        visitor = visitor_id(g.username)
         increment = {kind: 1}
         if kind == "failure":
             reason = data.get("reason")

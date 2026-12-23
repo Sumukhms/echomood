@@ -6,13 +6,22 @@ import { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import axios from "axios";
 import MoodBar from "./MoodBar";
 import { suggestForNow } from "../routines";
-import { shareMoodCard } from "../shareCard";
+import { shareMix } from "../shareMix";
+import ShareMood from "./ShareMood";
 import TrackRow from "./TrackRow";
 import useFavorites from "../hooks/useFavorites";
 import { MOODS, getVibeGradient } from "./moods";
-import { toast, shareOrCopy } from "../toast";
+import { toast } from "../toast";
 
 const DISCOVER_PAGE = 8;
+
+// One tap for what you're doing. These aren't feelings, so they stay out of the Journal.
+const MOMENTS = [
+  { id: "commute", label: "Commute", emoji: "🚌", mood: "happy" },
+  { id: "study", label: "Study", emoji: "📚", mood: "focused" },
+  { id: "gym", label: "Gym", emoji: "💪", mood: "energetic" },
+  { id: "unwind", label: "Unwind", emoji: "🛋️", mood: "calm" },
+];
 
 const generateMixName = (mood) => {
   const m = mood?.toLowerCase() || "";
@@ -65,6 +74,8 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
   const [error, setError] = useState("");
   const [activePlaylist, setActivePlaylist] = useState(null);
   const [aiMix, setAiMix] = useState(null);
+  const [sharing, setSharing] = useState(false);
+  const [correcting, setCorrecting] = useState(false);
   const [savingName, setSavingName] = useState(null);
   const [vibeHistory, setVibeHistory] = useState([]);
   const [showJourney, setShowJourney] = useState(false);
@@ -147,14 +158,17 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
   const routineMood = routine ? MOODS.find((m) => m.id === routine.mood) : null;
 
   // The AI result plays immediately as an endless mix; the card below lets you view or save it.
-  const handleMoodResult = (mood, tracks, explanation) => {
+  const handleMoodResult = (mood, tracks, explanation, { felt = true } = {}) => {
     const mix = {
       name: generateMixName(mood),
       description: explanation || "A custom mix created by your AI DJ.",
       tracks,
       isAi: true,
       mood,
+      felt,
     };
+    setSharing(false);
+    setCorrecting(false);
     setAiMix(mix);
     onPlayTrack(tracks[0], tracks, { isEndless: true, seedMood: mood, keepDjNote: true });
     onMoodDetected?.(mood, tracks, explanation);
@@ -162,6 +176,19 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
       fetchVibeHistory();
       window.dispatchEvent(new Event("moodLogged")); // refresh the Mood Journal
     }, 1000);
+  };
+
+  // The reading was wrong: fix it in the Journal and play the right mood instead
+  const correctMood = async (mood) => {
+    setAiMix(null);
+    onStartMoodRadio?.(mood);
+    try {
+      await axios.post("http://localhost:5000/api/mood/correct", { mood });
+      window.dispatchEvent(new Event("moodLogged"));
+      fetchVibeHistory();
+    } catch {
+      toast.error("Couldn't fix the Journal entry.");
+    }
   };
 
   const rateMix = async (rating) => {
@@ -229,12 +256,6 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
   const quickSongs = firstShelf?.[1] || [];
   const currentKey = currentTrack?.file_url || currentTrack?.preview_url;
   const isCurrent = (t) => !!currentKey && (t.file_url || t.preview_url) === currentKey;
-
-  const sharePlaylist = ({ name, tracks }) => shareOrCopy({
-    title: `Listen to ${name} on EchoMood`,
-    text: "Check out this mix I'm vibing to!",
-    url: `${window.location.origin}/?play=${encodeURIComponent(tracks[0]?.track_name || name)}`,
-  });
 
   const renderTrackList = (tracks) => (
     <div className="flex flex-col">
@@ -327,11 +348,12 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
               {savingName === name ? "Saving…" : "Save to Library"}
             </button>
           )}
-          <button onClick={() => (activePlaylist.isAi ? shareMoodCard(activePlaylist) : sharePlaylist(activePlaylist))} className="btn-icon" title={activePlaylist.isAi ? "Share a picture card of this mix" : "Share"} aria-label="Share">
+          <button onClick={() => (activePlaylist.isAi ? setSharing(!sharing) : shareMix(activePlaylist))} className="btn-icon" title={activePlaylist.isAi ? "Share a picture card of this mix" : "Share"} aria-label="Share">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M16 6l-4-4-4 4M12 2v13" /></svg>
           </button>
         </div>
 
+        {sharing && isAi && <div className="-mt-3 mb-6"><ShareMood mix={activePlaylist} onClose={() => setSharing(false)} /></div>}
         {renderTrackList(tracks)}
       </div>
     );
@@ -369,6 +391,15 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
               </button>
             );
           })}
+        </div>
+
+        <div className="flex gap-2 mt-2 items-center overflow-x-auto hide-scrollbar -mx-1 px-1 pb-1" role="group" aria-label="Moments">
+          {MOMENTS.map(({ id, label, emoji, mood }) => (
+            <button key={id} onClick={() => onStartMoodRadio?.(mood, { moment: id })} disabled={!!radioLoadingMood}
+              className="shrink-0 px-2.5 py-1 text-sm text-zinc-300 hover:text-white disabled:cursor-wait">
+              {emoji} {radioLoadingMood === id ? "Starting…" : label}
+            </button>
+          ))}
         </div>
 
         {/* Tune what's playing: nudges the current mix instead of a separate DJ page */}
@@ -449,7 +480,8 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
                 </button>
               )}
               <button
-                onClick={() => shareMoodCard(aiMix)}
+                onClick={() => setSharing(!sharing)}
+                aria-expanded={sharing}
                 className="btn border border-white/40 text-white px-4 py-2 hover:border-white hover:bg-white/10"
                 title="Share a picture card of this mix"
               >
@@ -457,6 +489,22 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
               </button>
             </div>
           </div>
+          {sharing && <div className="relative"><ShareMood mix={aiMix} onClose={() => setSharing(false)} /></div>}
+          {aiMix.felt && (
+            <div className="relative mt-3">
+              {correcting ? (
+                <div role="group" aria-label="Pick the right mood" className="flex flex-wrap gap-2 animate-fade-in">
+                  {MOODS.filter((m) => m.id !== aiMix.mood).map(({ id, label, emoji }) => (
+                    <button key={id} className="chip" onClick={() => correctMood(id)}>{emoji} {label}</button>
+                  ))}
+                </div>
+              ) : (
+                <button className="text-sm text-white/80 underline hover:text-white" onClick={() => setCorrecting(true)}>
+                  Not {aiMix.mood}? Fix it
+                </button>
+              )}
+            </div>
+          )}
         </section>
       )}
 

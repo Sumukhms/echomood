@@ -13,6 +13,7 @@ from pymongo.errors import DuplicateKeyError
 
 from regional_catalog import LANGUAGES, tags_for
 from mood_journey import POINTS
+from mood_words import translate
 from operations import tally
 from support import MESSAGE, needs_support
 
@@ -28,7 +29,7 @@ CONTEXTS = {
 
 def interpret(text, context, fallback):
     """Mood (None when the text gives no clue) and languages asked for."""
-    phrase = text.casefold().replace("-", " ")
+    phrase = translate(text).replace("-", " ")
     languages = [lang for lang in LANGUAGES if re.search(r"\b" + lang.lower() + r"\b", phrase)]
     mood = next((m for m, pattern in CONTEXTS.items() if re.search(pattern, phrase)), None)
     tags = tags_for(phrase)
@@ -150,6 +151,7 @@ def listening_pages(manager, catalog, analyzer):
         history = [row["track"] for row in records]
         likes = manager.get_user_favorites(g.username)
         affinity = Counter()
+        liked = {song.get("artist_name") for song in likes}
         for weight, items in [(1, history), (4, likes)]:
             for song in items:
                 artist = song.get("artist_name")
@@ -168,7 +170,7 @@ def listening_pages(manager, catalog, analyzer):
             # Rotate the indexed window through YouTube IDs, wrapping at the end.
             pivot = "yt:" + base64.urlsafe_b64encode(hashlib.sha256(seed.encode()).digest()).decode()[:11]
             fields = {field: 1 for field in ("track_name", "artist_name", "file_url",
-                                             "cover_url", "video_id", "mood_tags")}
+                                             "cover_url", "video_id", "mood_tags", "languages")}
             window = 320
             pool = list(catalog.discovery.find({**criteria, "key": {"$gte": pivot}}, fields).sort("key", 1).limit(window).batch_size(window))
             if len(pool) < window:
@@ -192,6 +194,18 @@ def listening_pages(manager, catalog, analyzer):
             return (5 * (mood in t.get("mood_tags", [])) + min(3, affinity[t["artist_name"]] / 3)
                     + max(-5, min(3, outcomes[t["artist_name"]])) - 14 * (t["file_url"] in previous)
                     - min(2, recent_artists[t["artist_name"]]) + jitter)
+        def why(t):
+            """The strongest true reason this song was picked."""
+            artist = t["artist_name"]
+            if outcomes[artist] > 0:
+                return f"You felt better after {artist} before"
+            if artist in liked:
+                return f"You like {artist}"
+            if affinity[artist]:
+                return f"You often play {artist}"
+            if mood in t.get("mood_tags", []):
+                return f"A {mood} pick" + (f" in {t['languages'][0]}" if t.get("languages") else "")
+            return f"Something new in {t['languages'][0]}" if t.get("languages") else "Something new for you"
         counts = Counter()
         selected = []
         used = set(avoid)
@@ -208,7 +222,7 @@ def listening_pages(manager, catalog, analyzer):
             used.add(item["file_url"])
             counts[artist] += 1
             track = {k: item[k] for k in ("track_name", "artist_name", "file_url", "cover_url", "video_id", "mood_tags")}
-            selected.append({**track, "mood": mood})
+            selected.append({**track, "mood": mood, "why": why(item)})
             if len(selected) >= (18 if daily else 10):
                 break
         favorite = next((artist for artist in counts if affinity[artist]), None)
@@ -274,6 +288,6 @@ def listening_pages(manager, catalog, analyzer):
             track["mix_id"] = mix_id
         if felt:
             manager.log_mood_history(g.username, felt, "text")
-        return jsonify(tracks=tracks, explanation=reason, detected_mood=mood,
+        return jsonify(tracks=tracks, explanation=reason, detected_mood=mood, felt=bool(felt),
                        context={"mood": mood, "languages": langs})
     return api, mix

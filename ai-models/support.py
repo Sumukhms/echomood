@@ -23,6 +23,10 @@ PHRASES = re.compile("|".join([
     r"\bsaa?ga(num| vendum)\b", r"\bthar?kolai\b", "சாக வேண்டும்", "சாகணும்", "தற்கொலை", "வாழ விருப்பமில்லை",
     # Telugu
     r"\bchani ?pova?a?li\b", "చనిపోవాలని", "చావాలని", "ఆత్మహత్య", "బతకాలని లేదు",
+    # Malayalam
+    r"\b(marikkanam|chavanam|aa?tmahathya)\b", "മരിക്കണം", "ചാവണം", "ആത്മഹത്യ", "ജീവിക്കാൻ തോന്നുന്നില്ല",
+    # Punjabi
+    r"\bmarna chaund[aie]\b", "ਮਰਨਾ ਚਾਹੁੰਦ", "ਖੁਦਕੁਸ਼ੀ", "ਖ਼ੁਦਕੁਸ਼ੀ", "ਆਤਮਹੱਤਿਆ",
 ]), re.IGNORECASE)
 
 MESSAGE = ("That sounds really heavy, and you don't have to carry it alone. You can talk to a trained "

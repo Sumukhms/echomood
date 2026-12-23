@@ -3,9 +3,13 @@
   if (location.origin !== "https://echomood-app.vercel.app") return;
   try {
     const key = "echomood_session";
-    const original = sessionStorage.getItem(key);
+    const stored = () => sessionStorage.getItem(key) || localStorage.getItem(key);
+    const original = stored();
     const session = JSON.parse(original);
     if (!session?.username || !session.token) return;
+    // An expired token is renewed by the app itself, so asking early would only fail
+    const claims = JSON.parse(atob(session.token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+    if (claims.exp * 1000 < Date.now() + 60000) return;
     const api = "https://sumukh25-echomood-api.hf.space/api";
     const pending = new Map();
     const controller = new AbortController();
@@ -19,7 +23,7 @@
       return promise;
     };
     const current = () => {
-      try { return !controller.signal.aborted && sessionStorage.getItem(key) === original; }
+      try { return !controller.signal.aborted && stored() === original; }
       catch { return false; }
     };
     window.echoStartup = {

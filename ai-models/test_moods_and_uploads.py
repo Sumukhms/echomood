@@ -3,8 +3,9 @@ import importlib
 import io
 import os
 import sys
+import json
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from threading import Lock
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -15,6 +16,7 @@ from gridfs.synchronous import grid_file
 
 from database import MongoManager
 from listening import interpret
+from account_data import EXPORTED, OWNED
 from support import needs_support
 
 # mongomock's own GridFS switch doesn't know current PyMongo: let GridFS accept its classes
@@ -77,12 +79,13 @@ class ServerTests(unittest.TestCase):
 
     @classmethod
     def register(cls, name):
-        reply = cls.client.post("/api/auth/register", json=dict(username=name, password="random-password-test"))
+        reply = cls.client.post("/api/auth/register", json=dict(username=name, password="random-password-test", adult=True))
         return {"Authorization": "Bearer " + reply.json["token"]}
 
     def setUp(self):
         self.server.limiter.reset()
-        for name in ("mood_history", "vault_audio.files", "vault_audio.chunks", "favorites", "playlists", "event_daily"):
+        for name in ("mood_history", "vault_audio.files", "vault_audio.chunks", "favorites", "playlists", "event_daily", "sessions",
+                     "shared_mixes", "discovery"):
             self.users.db[name].delete_many({})
         self.log = patch.object(self.users, "log_mood_history").start()
         patch.object(self.users, "get_user_skips", return_value=[], create=True).start()
@@ -117,19 +120,20 @@ class ServerTests(unittest.TestCase):
 
     def test_typed_moods(self):
         analyzer = self.server.voice_analyzer
-        self.assertIsNone(analyzer.analyze_text("ನನಗೆ ಬೇಸರವಾಗಿದೆ"))
+        self.assertEqual(analyzer.analyze_text("ನನಗೆ ಬೇಸರವಾಗಿದೆ"), "sad")
+        self.assertIsNone(analyzer.analyze_text("ನಮಸ್ಕಾರ"))
         self.assertEqual(analyzer.analyze_text("I am angry"), "angry")
         self.assertEqual(interpret("play kannada songs", {}, None), (None, ["Kannada"]))
         self.assertEqual(interpret("I am angry", {}, "angry")[0], "angry")
         self.assertEqual(interpret("more", {"mood": "sad"}, None)[0], "sad")
-        reply = self.client.post("/api/listening/dj", headers=self.asha, json={"text": "ನನಗೆ ಬೇಸರವಾಗಿದೆ"})
+        reply = self.client.post("/api/listening/dj", headers=self.asha, json={"text": "ನಮಸ್ಕಾರ"})
         self.assertEqual(reply.status_code, 422)
         self.assertIn("couldn't tell", reply.json["message"])
         self.log.assert_not_called()
 
     def test_helpline_instead_of_songs(self):
         for text in ("I want to die", "i don’t want to live anymore", "main marna chahta hoon", "ಸಾಯಬೇಕು ಅನಿಸುತ್ತಿದೆ",
-                     "मुझे आत्महत्या के विचार आते हैं", "தற்கொலை", "खुदकुशी", "చనిపోవాలని ఉంది"):
+                     "मुझे आत्महत्या के विचार आते हैं", "தற்கொலை", "എനിക്ക് മരിക്കണം", "ਮੈਂ ਮਰਨਾ ਚਾਹੁੰਦਾ ਹਾਂ", "खुदकुशी", "చనిపోవాలని ఉంది"):
             self.assertTrue(needs_support(text), text)
         for text in ("songs to die for", "dying to dance", "suicide squad songs", "kill bill soundtrack",
                      "sad songs", "play Marana Mass", "workout that kills"):
@@ -141,6 +145,127 @@ class ServerTests(unittest.TestCase):
             self.assertTrue(self.send("/api/analyze/voice", "audio", b"x").json["support"])
         self.log.assert_not_called()
         self.assertEqual(self.users.db.event_daily.count_documents({}), 0)
+
+    def account(self, name):
+        return self.client.post("/api/auth/register", json=dict(
+            username=name, password="random-password-test", adult=True, remember=True)).json
+
+    def test_staying_signed_in(self):
+        signed = self.account("mira")
+        key = signed["refresh"]
+        self.assertNotIn(key, str(list(self.users.db.sessions.find())))  # only a hash is stored
+        renew = lambda key: self.client.post("/api/auth/refresh", json={"refresh": key})
+        head = {"Authorization": "Bearer " + renew(key).json["token"]}
+        self.assertEqual(self.client.get("/api/mood/history", headers=head).status_code, 200)
+        for wrong in ("", "x", None, 5):
+            self.assertEqual(renew(wrong).status_code, 401)
+        # Signing out elsewhere cancels old tokens and keys at once, but not this device's new ones
+        fresh = self.client.post("/api/auth/sign_out_others", headers=head, json={"remember": True}).json
+        self.assertEqual(self.client.get("/api/mood/history", headers=head).status_code, 401)
+        self.assertEqual((renew(key).status_code, renew(fresh["refresh"]).status_code), (401, 200))
+        self.client.post("/api/auth/logout", json={"refresh": fresh["refresh"]})
+        self.assertEqual(renew(fresh["refresh"]).status_code, 401)
+        login = dict(username="mira", password="random-password-test")
+        self.assertNotIn("refresh", self.client.post("/api/auth/login", json=login).json)
+        key = self.client.post("/api/auth/login", json={**login, "remember": True}).json["refresh"]
+        self.users.db.sessions.update_many({}, {"$set": {"expires": datetime.utcnow() - timedelta(seconds=1)}})
+        self.assertEqual(renew(key).status_code, 401)
+
+    def test_adults_only(self):
+        reply = self.client.post("/api/auth/register", json=dict(username="young", password="random-password-test"))
+        self.assertEqual(reply.status_code, 400)
+        self.assertIsNone(self.users.users.find_one({"username": "young"}))
+
+    @patch.dict(os.environ, {"JWT_SECRET": "temporary-test-key" * 3})
+    def test_download_and_delete_everything(self):
+        me = {"Authorization": "Bearer " + self.account("leela")["token"]}
+        db, now = self.users.db, datetime.utcnow()
+        for name, field in OWNED.items():
+            if name != "sessions":
+                db[name].insert_one({field: "leela", "note": name})
+        db.mood_history.insert_one({"username": "asha", "mood": "calm"})
+        db.party_rooms.insert_one({"_id": "MINE22", "host": "leela", "guests": [], "queue": [], "messages": []})
+        db.party_rooms.insert_one({"_id": "ASHA22", "host": "asha", "guests": ["leela"], "version": 0,
+            "queue": [{"track_name": "x", "upvotes": 1, "voted_by": ["leela"]}], "messages": [{"username": "leela", "text": "hi"}]})
+        self.users.vault.put(b"x", _id="l.mp3", metadata={"user_id": "leela", "track_name": "Mine"})
+        self.client.post("/api/usage", headers=me, json={"kind": "visit"})
+        coded = db.usage_daily.find_one({"visit": 1})["visitor"]
+        text = self.client.get("/api/account/export", headers=me).get_data(as_text=True)
+        data = json.loads(text)
+        self.assertEqual((data["username"], data["uploads"][0]["track_name"]), ("leela", "Mine"))
+        self.assertTrue(all(data[name] == [{"note": name}] for name in EXPORTED))
+        self.assertNotIn("password", text)
+        remove = lambda password: self.client.post("/api/account/delete", headers=me, json={"password": password})
+        self.assertEqual(remove("wrong").status_code, 403)
+        self.assertEqual(remove("random-password-test").status_code, 200)
+        self.assertEqual(self.client.get("/api/mood/history", headers=me).status_code, 401)
+        for name in db.list_collection_names():
+            for row in db[name].find():
+                self.assertNotIn("leela", str(row), name)
+                self.assertNotIn(coded, str(row), name)
+        self.assertEqual(db.mood_history.count_documents({"username": "asha"}), 1)
+        self.assertEqual(self.client.get("/api/mood/history", headers=self.asha).status_code, 200)
+
+    def test_guests_and_shared_mixes(self):
+        songs = [dict(key=f"yt:{i}", video_id=f"abcdefghi{i:02}", file_url=f"https://www.youtube.com/watch?v=abcdefghi{i:02}",
+                      track_name=f"Song {i}", artist_name="A", cover_url="", matched=True, languages=["Tamil"],
+                      mood_tags=["calm"]) for i in range(20)]
+        self.users.db.discovery.insert_many(songs)
+        with patch.object(self.server.catalog, "discovery", self.users.db.discovery):
+            first = self.client.post("/api/guest/mix", json={"mood": "calm", "languages": ["Tamil"]}).json["tracks"]
+            heard = [song["file_url"] for song in first]
+            second = self.client.post("/api/guest/mix", json={"mood": "calm", "languages": ["Tamil"], "previous": heard}).json["tracks"]
+        self.assertEqual(len({song["video_id"] for song in first + second}), 20)
+        self.assertEqual(self.client.post("/api/guest/mix", json={"mood": "x"}).status_code, 400)
+        mix = {"name": "<b>Rain</b>", "mood": "calm", "tracks": [
+            {"track_name": "One", "artist_name": '"><script>', "video_id": "abcdefghi01", "file_url": "https://evil.example/x"},
+            {"track_name": "No video"}, "junk"]}
+        self.assertEqual(self.client.post("/api/share", json=mix).status_code, 401)
+        link = self.client.post("/api/share", headers=self.asha, json=mix).json
+        opened = self.client.get("/api/share/" + link["id"]).json
+        self.assertEqual([song["file_url"] for song in opened["tracks"]], ["https://www.youtube.com/watch?v=abcdefghi01"])
+        self.assertNotIn("asha", str(opened))
+        page = self.client.get("/m/" + link["id"]).get_data(as_text=True)
+        self.assertIn("&lt;b&gt;Rain", page)
+        self.assertNotIn("<script>", page)
+        self.assertNotIn("calm", page)
+        self.assertEqual(self.client.get("/api/share/nope").status_code, 404)
+        self.assertEqual(self.client.post("/api/share", headers=self.asha, json={"tracks": [{"track_name": "x"}]}).status_code, 422)
+
+    def test_correcting_a_reading(self):
+        fix = lambda: self.client.post("/api/mood/correct", headers=self.asha, json={"mood": "happy"}).json["corrected"]
+        self.assertFalse(fix())
+        moods = self.users.db.mood_history
+        moods.insert_one({"username": "asha", "mood": "sad", "source": "voice", "timestamp": datetime.utcnow()})
+        self.assertTrue(fix())
+        self.assertEqual([row["mood"] for row in moods.find()], ["happy"])
+        moods.update_many({}, {"$set": {"source": "tap"}})
+        self.assertFalse(fix())
+
+    def test_moments_mix_two_moods_and_stay_out_of_the_journal(self):
+        song = lambda mood, i: {"file_url": f"{mood}{i}", "mood": mood}
+        with patch.object(self.server, "personal_mix", side_effect=lambda mood, *a, **k: ([song(mood, i) for i in range(9)], "")):
+            tracks = self.client.post("/api/radio/next", headers=self.asha, json={"seed_mood": "energetic", "moment": "gym"}).json["tracks"]
+        self.assertEqual([t["mood"] for t in tracks], ["energetic", "party"] * 4)
+        self.log.assert_not_called()
+
+    def test_moods_in_indian_languages(self):
+        cases = {
+            "sad": ("I'm not happy", "don't feel good", "main khush nahi hoon", "मैं दुखी हूँ", "मैं खुश नहीं हूँ", "nanage besara agide",
+                    "ನನಗೆ ತುಂಬಾ ಬೇಸರ ಆಗಿದೆ", "ನನಗೆ ಸಂತೋಷವಿಲ್ಲ", "எனக்கு சோகமாக இருக்கு", "naaku badhaga undi", "నాకు బాధగా ఉంది",
+                    "എനിക്ക് സങ്കടം വരുന്നു", "സന്തോഷമില്ല", "ਮੈਂ ਉਦਾਸ ਹਾਂ"),
+            "happy": ("I'm happy!", "aaj main bahut khush hoon", "ತುಂಬಾ ಖುಷಿ ಆಗಿದೆ", "நான் சந்தோஷமாக இருக்கிறேன்",
+                      "నేను సంతోషంగా ఉన్నాను", "santhosham aanu", "ਮੈਂ ਖੁਸ਼ ਹਾਂ"),
+            "angry": ("bahut gussa aa raha hai", "ನನಗೆ ಕೋಪ ಬಂದಿದೆ", "கோபமாக இருக்கு", "కోపంగా ఉంది", "ദേഷ്യം വരുന്നു"),
+            "sleepy": ("neend nahi aa rahi", "I can't sleep", "ನಿದ್ದೆ ಬರ್ತಿದೆ", "no energy today"),
+            "calm": ("mujhe sukoon chahiye", "ನೆಮ್ಮದಿ ಬೇಕು", "அமைதி வேண்டும்"),
+            None: ("I'm not sad", "I don't want sad songs", "zzz", "badhai ho"),
+        }
+        read = self.server.voice_analyzer.analyze_text
+        for mood, texts in cases.items():
+            for text in texts:
+                self.assertEqual(interpret(text, {}, read(text))[0], mood, text)
+        self.assertEqual(interpret("ಕನ್ನಡ ಹಾಡು", {}, None)[1], ["Kannada"])
 
     def test_tapped_moods_are_check_ins(self):
         def tap(**extra):

@@ -12,7 +12,7 @@ const NOTICES = {
       "EchoMood records up to 8 seconds after you tap the mic.",
       "The recording goes to our server, then to Google to turn it into text.",
       "We delete our copy straight away. Only the mood is saved, in your Journal.",
-      "It understands English mood words for now.",
+      "It understands mood words in English, Hindi, Kannada, Tamil, Telugu, Malayalam and Punjabi.",
     ],
     accept: "Turn on the mic",
   },
@@ -27,6 +27,7 @@ const NOTICES = {
     accept: "Turn on the camera",
   },
 };
+const SPEECH = ["English", "Hindi", "Kannada", "Tamil", "Telugu", "Malayalam", "Punjabi"];
 const noticeKey = (kind) => `echomood_notice_${kind}`;
 
 function dataUrlToBlob(dataUrl) {
@@ -52,6 +53,13 @@ export default function MoodBar({ userProfile, username, onResult }) {
   const [cameraReady, setCameraReady] = useState(false);
   const [notice, setNotice] = useState(null); // "voice" | "camera" while explaining it
   const [support, setSupport] = useState("");
+  const [speech, setSpeech] = useState(() => localStorage.getItem("echomood_speech") || "English");
+  const speechRef = useRef(speech); // read when the recording ends, so it can change while speaking
+  const chooseSpeech = (language) => {
+    speechRef.current = language;
+    setSpeech(language);
+    localStorage.setItem("echomood_speech", language);
+  };
 
   const recorderRef = useRef(null);
   const chunksRef = useRef([]);
@@ -79,7 +87,7 @@ export default function MoodBar({ userProfile, username, onResult }) {
     }
     setStatus("");
     setText("");
-    onResult?.(mood, tracks, data.explanation, source);
+    onResult?.(mood, tracks, data.explanation, { source, felt: data.felt !== false });
   };
 
   const fail = (err) => {
@@ -141,6 +149,7 @@ export default function MoodBar({ userProfile, username, onResult }) {
         const form = new FormData();
         form.append("audio", new Blob(chunksRef.current, { type: "audio/webm" }), "recording.webm");
         form.append("languages", languages.join(","));
+        form.append("speech", speechRef.current);
         if (username) form.append("username", username);
         try {
           const res = await axios.post("http://localhost:5000/api/analyze/voice", form, {
@@ -280,6 +289,15 @@ export default function MoodBar({ userProfile, username, onResult }) {
             <button type="button" autoFocus onClick={acceptNotice} className="btn-primary px-4 py-2">{NOTICES[notice].accept}</button>
             <button type="button" onClick={() => { setNotice(null); setStatus("No problem. Type how you feel, or pick a mood below."); }} className="btn-secondary px-4 py-2">Not now</button>
           </div>
+        </div>
+      )}
+      {isRecording && (
+        <div role="group" aria-label="Language you're speaking" className="mt-3 flex flex-wrap items-center gap-2 text-xs text-zinc-300">
+          I&apos;m speaking
+          {SPEECH.filter((l) => l === "English" || l === speech || languages.includes(l)).map((l) => (
+            <button key={l} type="button" aria-pressed={speech === l} onClick={() => chooseSpeech(l)}
+              className={`chip px-3 py-1 text-xs ${speech === l ? "chip-active" : ""}`}>{l}</button>
+          ))}
         </div>
       )}
       {support && (

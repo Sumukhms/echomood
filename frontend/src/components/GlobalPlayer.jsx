@@ -3,7 +3,8 @@ import axios from "axios";
 import { report } from "../usage";
 import LiveLyrics from "./LiveLyrics";
 import { apiBaseUrl } from "../api";
-import { toast, shareOrCopy } from "../toast";
+import { toast } from "../toast";
+import { shareMix } from "../shareMix";
 
 function formatTime(totalSeconds) {
   if (!Number.isFinite(totalSeconds) || totalSeconds < 0) return "0:00";
@@ -67,6 +68,9 @@ const MOOD_EQ = {
 const shouldRestartCurrent = (repeatMode, queueLength) =>
   repeatMode === 2 || (repeatMode === 1 && queueLength <= 1);
 
+// Saving things needs an account; listening doesn't
+const askForAccount = (reason) => window.dispatchEvent(new CustomEvent("echomood:need-account", { detail: reason }));
+
 const hiddenOnPhone = () => document.hidden && window.matchMedia("(hover: none) and (pointer: coarse)").matches;
 
 export default function GlobalPlayer({
@@ -83,6 +87,8 @@ export default function GlobalPlayer({
   playTrackAtIndex,
   removeFromQueue,
   isGuest,
+  covered = false, // something full-screen is on top: YouTube videos may not play out of sight
+  hasNav = true,
   djNote,
   onDismissDjNote
 }) {
@@ -184,14 +190,14 @@ export default function GlobalPlayer({
   }, [trackUrl, currentTrackIndex]);
 
   useEffect(() => {
-    if (!isPlaying || !currentTrack || !trackUrl || currentTime < 5 || recorded.current) return;
+    if (!username || !isPlaying || !currentTrack || !trackUrl || currentTime < 5 || recorded.current) return;
     recorded.current = true;
     axios.post("http://localhost:5000/api/listening/play", {
       track: { ...currentTrack, file_url: trackUrl },
       event: crypto.randomUUID(),
     }).then(() => window.dispatchEvent(new Event("trackPlayed")))
       .catch(() => console.warn("Could not save listening history"));
-  }, [currentTrack, currentTime, isPlaying, trackUrl]);
+  }, [username, currentTrack, currentTime, isPlaying, trackUrl]);
 
   const ytPlayerRef = useRef(null);
   // Set once the current track has been advanced early (gapless), reset on track change
@@ -291,7 +297,8 @@ export default function GlobalPlayer({
   }, [sleepOn]);
 
   const toggleLike = async () => {
-    if (!username || !currentTrack) return;
+    if (!currentTrack) return;
+    if (!username) return askForAccount("Create a free account to save the songs you like.");
     const newLiked = !isLiked;
     setIsLiked(newLiked);
     try {
@@ -507,6 +514,13 @@ export default function GlobalPlayer({
     document.addEventListener("visibilitychange", pauseWhenHidden);
     return () => document.removeEventListener("visibilitychange", pauseWhenHidden);
   }, [isExternal]);
+
+  useEffect(() => {
+    if (!covered) return;
+    ytPlayerRef.current?.pauseVideo?.();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- also pauses uploaded audio
+    setIsPlaying(false);
+  }, [covered]);
 
   const [prevTrackUrl, setPrevTrackUrl] = useState(null);
   if (trackUrl !== prevTrackUrl) {
@@ -811,7 +825,7 @@ export default function GlobalPlayer({
       skipped.current = true;
       report("skip");
     }
-    if (t?.track_name && playbackSource === "video" && currentTime < 30 && !isGuest) {
+    if (username && t?.track_name && playbackSource === "video" && currentTime < 30 && !isGuest) {
       axios.post("http://localhost:5000/api/feedback", {
         track_name: t.track_name,
         artist_name: t.artist_name || "",
@@ -820,7 +834,7 @@ export default function GlobalPlayer({
       }).catch(() => { /* best effort */ });
     }
     playNext();
-  }, [currentTrack, playbackSource, currentTime, isGuest, playNext]);
+  }, [username, currentTrack, playbackSource, currentTime, isGuest, playNext]);
 
   const togglePlayback = useCallback(() => {
     if (!resolvedUrl) return;
@@ -1061,6 +1075,7 @@ export default function GlobalPlayer({
                   {track.track_name}
                 </p>
                 <p className="truncate text-xs text-zinc-400">{track.artist_name}</p>
+                {track.why && <p className="truncate text-[11px] text-zinc-400">{track.why}</p>}
               </div>
             </div>
             
@@ -1078,15 +1093,25 @@ export default function GlobalPlayer({
     </div>
   );
 
+  const toggleLyrics = () => {
+    if (!username) {
+      askForAccount("Create a free account to see lyrics.");
+      return false;
+    }
+    setShowLyrics(!showLyrics);
+    return true;
+  };
+
   const togglePlaylistMenu = (e) => {
     e.stopPropagation();
+    if (!username) return askForAccount("Create a free account to make playlists.");
     setShowPlaylistMenu(!showPlaylistMenu);
   };
 
 
 
   return (
-    <div ref={playerRootRef} className={`studio-player fixed z-50 transition-all duration-500 ease-in-out ${isFullScreen ? 'inset-0 bg-black/95 ' : 'bottom-16 md:bottom-0 left-0 right-0 border-t border-white/10 bg-black/85 '}`}>
+    <div ref={playerRootRef} className={`studio-player fixed z-50 transition-all duration-500 ease-in-out ${isFullScreen ? 'inset-0 bg-black/95 ' : `${hasNav ? 'bottom-16' : 'bottom-0'} md:bottom-0 left-0 right-0 border-t border-white/10 bg-black/85 `}`}>
       {!isFullScreen && currentTrack && (
         <div aria-hidden className="studio-progress"><div style={{ width: duration ? Math.min(100, currentTime / duration * 100) + "%" : "0%" }} /></div>
       )}
@@ -1217,6 +1242,7 @@ export default function GlobalPlayer({
                 <div className="min-w-0 text-left">
                   <h2 className="text-2xl sm:text-3xl font-bold text-white truncate">{currentTrack.track_name}</h2>
                   <p className="text-sm sm:text-base text-zinc-400 truncate mt-1">{currentTrack.artist_name}</p>
+                  {currentTrack.why && <p className="text-xs text-zinc-400 mt-1"><span className="text-gold-400">Why this song?</span> {currentTrack.why}</p>}
                   {isLoadingYoutube ? <span className="block text-xs mt-1 text-zinc-400">Finding full song…</span> : unavailableNote && playbackSource === "unavailable" ? <span className="block text-xs mt-1 text-gold-400">{unavailableNote}</span> : null}
                 </div>
                 <button 
@@ -1330,11 +1356,7 @@ export default function GlobalPlayer({
 
               {/* Native OS Share Link */}
               <button
-                onClick={() => shareOrCopy({
-                  title: `Listen to ${currentTrack.track_name}`,
-                  text: `I'm listening to ${currentTrack.track_name} on EchoMood!`,
-                  url: `${window.location.origin}/?play=${encodeURIComponent(currentTrack.track_name)}`,
-                })}
+                onClick={() => shareMix({ name: currentTrack.track_name, tracks: [currentTrack] })}
                 className="p-2 rounded-full transition-all text-zinc-400 hover:text-white hover:bg-white/10"
                 title="Share this song" aria-label="Share this song"
               >
@@ -1368,7 +1390,7 @@ export default function GlobalPlayer({
 
               {/* Lyrics Toggle */}
               <button
-                onClick={() => { setShowLyrics(!showLyrics); setShowQueue(false); }}
+                onClick={() => { if (toggleLyrics()) setShowQueue(false); }}
                 className={`text-xs px-4 py-2 rounded-full transition-all ${ showLyrics ? "bg-gold-500 text-black font-semibold" : "border border-zinc-700 text-zinc-400 hover:text-white" }`}
               >
                 Lyrics
@@ -1578,7 +1600,7 @@ export default function GlobalPlayer({
                 {/* Playlist add */}
                 <div className="relative">
                   <button 
-                    onClick={() => setShowPlaylistMenu(!showPlaylistMenu)}
+                    onClick={togglePlaylistMenu}
                     className="w-8 h-8 rounded-full border border-zinc-700 flex items-center justify-center text-zinc-400 hover:text-white hover:border-white transition-colors"
                     title="Add to Playlist" aria-label="Add to Playlist"
                   >
@@ -1613,7 +1635,7 @@ export default function GlobalPlayer({
                   Up next
                 </button>
                 <button
-                  onClick={() => setShowLyrics(!showLyrics)}
+                  onClick={toggleLyrics}
                   className={`text-[11px] px-3 py-1.5 rounded-full transition-all ${ showLyrics ? "bg-gold-500 text-black font-semibold" : "border border-zinc-700 text-zinc-400 hover:text-white" }`}
                 >
                   Lyrics

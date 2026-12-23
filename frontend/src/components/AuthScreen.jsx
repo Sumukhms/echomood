@@ -3,8 +3,10 @@ import axios from "axios";
 import { saveSession } from "../api";
 import { countVisit } from "../usage";
 
-export default function AuthScreen({ setAuth }) {
-  const [mode, setMode] = useState("login");
+export default function AuthScreen({ setAuth, initialMode = "login", note = "", onClose }) {
+  const [mode, setMode] = useState(initialMode);
+  const [remember, setRemember] = useState(true);
+  const [adult, setAdult] = useState(false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [recoveryCode, setRecoveryCode] = useState("");
@@ -22,7 +24,7 @@ export default function AuthScreen({ setAuth }) {
 
   const finishSignIn = (session) => {
     saveSession(session);
-    setAuth(session);
+    setAuth({ username: session.username, token: session.token });
   };
 
   const handleSubmit = async (event) => {
@@ -40,6 +42,8 @@ export default function AuthScreen({ setAuth }) {
       const response = await axios.post(`http://localhost:5000${endpoint}`, {
         username: username.trim(),
         password,
+        ...(mode !== "forgot_password" && { remember }),
+        ...(mode === "register" && { adult }),
         ...(mode === "forgot_password" && { recovery_code: recoveryCode.trim() }),
       });
 
@@ -51,7 +55,7 @@ export default function AuthScreen({ setAuth }) {
           setMode("login");
           setPassword("");
         } else {
-          const session = { username: data.user.username, token: data.token };
+          const session = { username: data.user.username, token: data.token, ...(data.refresh && { refresh: data.refresh }) };
           if (mode === "register") setRegistration({ session, code: data.recovery_code });
           else finishSignIn(session);
         }
@@ -87,14 +91,15 @@ export default function AuthScreen({ setAuth }) {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 sm:p-6 bg-zinc-950 bg-[radial-gradient(120%_60%_at_50%_0%,rgba(212,175,55,0.10),transparent_70%)]">
+    <div className="min-h-screen relative flex items-center justify-center p-4 sm:p-6 bg-zinc-950 bg-[radial-gradient(120%_60%_at_50%_0%,rgba(212,175,55,0.10),transparent_70%)]">
+      {onClose && <button type="button" onClick={onClose} className="btn-ghost absolute top-4 left-4">← Back</button>}
       <div className="w-full max-w-md card p-6 sm:p-8 shadow-2xl">
         <div className="mb-6 text-center">
           <p className="font-serif italic text-3xl text-white mb-4">Echomood</p>
           <h1 className="text-2xl font-bold text-white">
             {mode === "register" ? "Create your account" : mode === "forgot_password" ? "Reset your password" : "Welcome back"}
           </h1>
-          <p className="mt-1 text-sm text-zinc-400">Music that matches how you feel.</p>
+          <p className={`mt-1 text-sm ${note ? "text-gold-400" : "text-zinc-400"}`}>{note || "Music that matches how you feel."}</p>
         </div>
 
         <div className="flex items-center justify-center gap-2 mb-6">
@@ -194,6 +199,20 @@ export default function AuthScreen({ setAuth }) {
                 Forgot password?
               </button>
             </div>
+          )}
+
+          {mode === "register" && (
+            <label className="flex items-start gap-3 text-sm text-zinc-300">
+              <input type="checkbox" required checked={adult} onChange={(e) => setAdult(e.target.checked)} className="mt-1 accent-gold-500" />
+              <span>I am 18 or older, and I accept the <a className="text-gold-400 underline" href="/terms.html" target="_blank" rel="noreferrer">terms</a> and
+                have read the <a className="text-gold-400 underline" href="/privacy.html" target="_blank" rel="noreferrer">privacy page</a>.</span>
+            </label>
+          )}
+          {mode !== "forgot_password" && (
+            <label className="flex items-start gap-3 text-sm text-zinc-300">
+              <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="mt-1 accent-gold-500" />
+              <span>Keep me signed in<span className="block text-xs text-zinc-400">Untick this on a shared phone or computer.</span></span>
+            </label>
           )}
 
           {message && (

@@ -43,9 +43,10 @@ export default function Admin() {
     ["Catalog videos", number(d.size), (d.growth == null ? "No baseline" : (d.growth>=0?"+":"")+number(d.growth)+" since first sample")+" · "+d.removed+" unavailable removed"],
     ["YouTube searches", number(d.searches)+" / 90", "Today · Pacific time"],
     ["Other YouTube reads", number(d.reads)+" / 9,000", "Today · Pacific time"],
-    ["Sign-in screens seen", number(d.events?.door ?? 0), "Signed-out visits, last 7 days"],
+    ["Visitors without an account", number(d.events?.guest ?? 0), number(d.events?.guest_play ?? 0)+" played a song, last 7 days"],
+    ["Sign-in screens seen", number(d.events?.door ?? 0), "Last 7 days"],
     ["New accounts", number(d.signups), number(d.firstPlays)+" heard a song on their first day"],
-    ["Shared links opened", number(d.events?.link ?? 0), "Last 7 days"],
+    ["Shared links opened", number(d.events?.link ?? 0), number(d.events?.mix_opened ?? 0)+" shared mixes loaded, last 7 days"],
     ["Database size", d.server?.databaseMb == null ? "—" : d.server.databaseMb+" MB", "The free Atlas plan stops at 512 MB"],
     ["Sign-up limits", !d.server ? "—" : d.server.addressPublic ? "Per visitor" : "Shared", !d.server ? "" : d.server.addressPublic
       ? "Server sees you as "+d.server.address+". If that isn't your own IP, limits are shared by everyone."
@@ -63,7 +64,7 @@ export default function Admin() {
         <Ranking title="Mix ratings" rows={["better","same","worse"].map(k=>[k,d.ratings[k]||0])} />
         <Ranking title="Most played moods" rows={d.moods} />
         <Ranking title="Top languages" rows={d.languages} />
-        <Ranking title="Moods read or unclear" rows={["text","voice","face"].flatMap(k => [[k+" read", d.events?.["read."+k+".ok"]||0], [k+" unclear", d.events?.["read."+k+".unclear"]||0]])} />
+        <Ranking title="Moods read or unclear" rows={["text","voice","face"].flatMap(k => [[k+" read", d.events?.["read."+k+".ok"]||0], [k+" unclear", d.events?.["read."+k+".unclear"]||0], [k+" corrected", d.events?.["read."+k+".corrected"]||0]])} />
         <Ranking title="Error reports" rows={d.errors} />
       </div>
     </>}

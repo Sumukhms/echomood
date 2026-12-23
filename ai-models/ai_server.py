@@ -5,6 +5,7 @@ from party import party_pages
 from listening import listening_pages
 from music_pages import pages
 from datetime import datetime, timedelta, timezone
+import itertools
 import mimetypes
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
@@ -33,6 +34,8 @@ from database import MongoManager
 from music_recommender import RegionalMusicRecommender
 from voice_analyzer import VoiceEmotionAnalyzer
 from operations import is_admin, operations, tally
+from account_data import account_data
+from guest import guest_pages
 from support import MESSAGE as SUPPORT_MESSAGE
 
 app = Flask(__name__)
@@ -69,6 +72,8 @@ app.register_blueprint(operations(db_manager.db, catalog, limiter))
 app.register_blueprint(pages(db_manager))
 listening_api, personal_mix = listening_pages(db_manager, catalog, voice_analyzer)
 app.register_blueprint(listening_api)
+app.register_blueprint(guest_pages(db_manager.db, catalog, limiter))
+app.register_blueprint(account_data(db_manager, limiter, lambda username: forget_home(username)))
 print("AI Brain fully online.")
 
 
@@ -247,15 +252,17 @@ def update_profile():
     preferences = payload.get("preferences", {"languages": []})
     is_public = payload.get("is_public", None)
     db_manager.update_user_profile(username, preferences, is_public)
-    
-    # Invalidate cached library for this user
+    forget_home(username)
+    return jsonify({"success": True})
+
+
+def forget_home(username):
+    """Drop this user's cached home page."""
     with HOME_LOCK:
         HOME_CACHE.pop(username, None)
         SAVED_AT[username] = time.perf_counter()
         if len(SAVED_AT) > 256:
             SAVED_AT.pop(next(iter(SAVED_AT)))
-        
-    return jsonify({"success": True})
 
 
 # ── community ─────────────────────────────────────────────────────────────────
@@ -359,7 +366,7 @@ def analyze_voice():
     print("Audio saved securely.")
 
     try:
-        detected_mood = analyse(voice_analyzer.analyze_file, file_path)
+        detected_mood = analyse(voice_analyzer.analyze_file, file_path, request.form.get("speech", "English"))
     finally:
         if os.path.exists(file_path):
             os.remove(file_path)
@@ -474,6 +481,19 @@ def record_feedback():
 
     db_manager.record_feedback(username, track_name, artist_name, mood, action)
     return jsonify({"success": True})
+
+
+@app.route("/api/mood/correct", methods=["POST"])
+def correct_mood():
+    """One tap when EchoMood read the mood wrong: the Journal keeps the right one."""
+    payload = request.get_json(silent=True)
+    mood = payload.get("mood") if isinstance(payload, dict) else None
+    if mood not in POINTS:
+        return jsonify(success=False, message="Pick a mood."), 400
+    source = db_manager.correct_mood(g.username, mood)
+    if source:
+        tally(db_manager.db, f"read.{source}.corrected")
+    return jsonify(success=True, corrected=bool(source))
 
 
 @app.route("/api/mood/history", methods=["GET"])
@@ -1295,6 +1315,11 @@ def log_tapped_mood(username, mood):
     db_manager.log_mood_history(username, mood, "tap")
 
 
+# What you're doing, not how you feel, so these never go in the Journal. Songs alternate between two moods.
+MOMENTS = {"commute": ("happy", "nostalgic"), "study": ("focused", "calm"),
+           "gym": ("energetic", "party"), "unwind": ("calm", "romantic")}
+
+
 @app.route("/api/radio/next", methods=["POST"])
 def next_radio_tracks():
     payload = request.get_json(silent=True) or {}
@@ -1313,6 +1338,14 @@ def next_radio_tracks():
         
     previous = payload.get("previous", [])
     avoid = [url for url in previous[-30:] if isinstance(url, str)] if isinstance(previous, list) else []
+    moment = payload.get("moment")
+    if isinstance(moment, str) and moment in MOMENTS:
+        first, second = (personal_mix(mood, user_languages, avoid=avoid)[0] for mood in MOMENTS[moment])
+        songs = [song for pair in itertools.zip_longest(first[:4], second[:4]) for song in pair if song]
+        songs = list({song["file_url"]: song for song in songs}.values())
+        if songs:
+            return jsonify(success=True, tracks=songs)
+        seed_mood = MOMENTS[moment][0]
     if seed_mood in POINTS:
         regional, _ = personal_mix(seed_mood, user_languages, avoid=avoid)
         if regional:

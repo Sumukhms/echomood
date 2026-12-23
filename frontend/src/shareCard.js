@@ -3,6 +3,7 @@
 // cross-origin images and can always be exported.
 import { toast, copyWithToast } from "./toast";
 import { MOODS } from "./components/moods";
+import { mixLink } from "./shareMix";
 
 const COLORS = {
   happy: ["#ea580c", "#fcd34d"], sad: ["#1e3a8a", "#60a5fa"], angry: ["#7f1d1d", "#ef4444"],
@@ -47,7 +48,7 @@ export async function drawMoodCard({ mood, name, tracks }) {
   ctx.font = "160px system-ui, 'Segoe UI Emoji', 'Apple Color Emoji', sans-serif";
   ctx.fillText(label?.emoji || "🎵", 90, 110);
   ctx.font = font(600, 44); ctx.fillStyle = "rgba(255,255,255,0.8)";
-  ctx.fillText(`I'm feeling ${(label?.label || mood || "something").toLowerCase()}`, 90, 330);
+  ctx.fillText(label ? `I'm feeling ${label.label.toLowerCase()}` : "A mix for you", 90, 330);
   ctx.font = font(800, 86); ctx.fillStyle = "#fff";
   ctx.fillText(fitText(ctx, name || "My EchoMood mix", W - 180), 90, 395);
 
@@ -74,9 +75,9 @@ export async function drawMoodCard({ mood, name, tracks }) {
   return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
 }
 
-/** Share the card through the OS share sheet; otherwise download it and copy the link. */
+/** `mix.mood` is only set when the person chose to show it. Shares the card through the OS share sheet; otherwise download it and copy the link. */
 export async function shareMoodCard(mix) {
-  const url = `${window.location.origin}/?play=${encodeURIComponent(mix.tracks?.[0]?.track_name || mix.name || "")}`;
+  const link = mixLink(mix);
   const text = `My ${mix.mood || ""} mix on EchoMood`.replace(/\s+/g, " ");
   let blob;
   try {
@@ -84,6 +85,7 @@ export async function shareMoodCard(mix) {
   } catch {
     blob = null;
   }
+  const url = await link;
   if (!blob) {
     toast.error("Couldn't create the card. Sharing the link instead.");
     return copyWithToast(url);

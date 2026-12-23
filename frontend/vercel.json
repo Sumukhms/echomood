@@ -31,5 +31,26 @@
         }
       ]
     }
+  ],
+  "rewrites": [
+    {
+      "source": "/m/:id",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(WhatsApp|facebookexternalhit|Facebot|Twitterbot|TelegramBot|Slackbot|LinkedInBot|Discordbot|SkypeUriPreview|Pinterest).*"
+        }
+      ],
+      "destination": "https://sumukh25-echomood-api.hf.space/m/:id"
+    },
+    {
+      "source": "/m/:id",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/join/:code",
+      "destination": "/index.html"
+    }
   ]
 }
