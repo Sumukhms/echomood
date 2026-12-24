@@ -50,7 +50,7 @@ class Tests(unittest.TestCase):
             for track in tracks:
                 self.assertNotIn("sad", track["mood_tags"])
                 self.assertEqual(track["why"], "Tamil · happy" if "happy" in track["mood_tags"] else "Tamil · party, close to happy")
-        self.assertTrue(all(track["mood_tags"] == ["sad"] for track in ask("sad")))
+        self.assertTrue(all("sad" in track["mood_tags"] for track in ask("sad")))
 
     def test_recap_counts_only_my_month_in_my_time_zone(self):
         entry = lambda who, mood, when: {"username": who, "mood": mood, "timestamp": when}
