@@ -11,6 +11,7 @@ from flask import Blueprint, g, jsonify, request
 from pymongo import MongoClient
 from pymongo.errors import DuplicateKeyError
 
+from mood_journey import fit
 from regional_catalog import LANGUAGES, tags_for
 from mood_journey import POINTS
 from mood_words import translate
@@ -191,7 +192,7 @@ def listening_pages(manager, catalog, analyzer):
         recent_artists = Counter(t.get("artist_name") for t in history[:8])
         def score(t):
             jitter = int(hashlib.sha256((seed + t["video_id"]).encode()).hexdigest()[:4], 16) / 65536
-            return (5 * (mood in t.get("mood_tags", [])) + min(3, affinity[t["artist_name"]] / 3)
+            return (5 * fit(mood, t.get("mood_tags")) + min(3, affinity[t["artist_name"]] / 3)
                     + max(-5, min(3, outcomes[t["artist_name"]])) - 14 * (t["file_url"] in previous)
                     - min(2, recent_artists[t["artist_name"]]) + jitter)
         def why(t):

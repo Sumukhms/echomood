@@ -55,7 +55,7 @@ MUSIC_WORDS = title_words(
     r"\b(?:songs?|lyrics?|lyrical|audio|music video|lo-?fi|remix|mix|mashup|cover|bgm|theme|jukebox|karaoke|instrumental"
     r"|unplugged|reprise|live|perform(?:s|ance|ing)?|sings|singing|bhajans?|aarti|kirtan|ghazal|qawwali|geet|gana)\b"
     r"|गाना|गीत|ಹಾಡು|பாடல்|పాట|ഗാനം")
-SONG_FILTER = 1  # raise when the patterns above change, so stored songs are checked again
+TITLE_RULES = 2  # raise when is_song or song_moods changes, so stored songs are checked again
 
 
 def is_song(title):
@@ -66,23 +66,45 @@ def is_song(title):
     return rest == title or bool(MUSIC_WORDS.search(rest))
 
 
-def hide_non_songs(catalog):
-    """Check songs stored before the filter existed, once. Hidden entries keep their data."""
-    state = catalog.db["regional_progress"]
-    if state.find_one({"_id": "song_filter", "version": SONG_FILTER}):
-        return
-    songs = catalog.discovery
-    rows = songs.find({"key": {"$regex": "^yt:"}, "matched": True}, {"track_name": 1})
-    hidden = [row["_id"] for row in rows if not is_song(row.get("track_name") or "")]
-    for i in range(0, len(hidden), 500):
-        songs.update_many({"_id": {"$in": hidden[i:i+500]}}, {"$set": {"matched": False, "not_song": True}})
-    state.update_one({"_id": "song_filter"}, {"$set": {"version": SONG_FILTER, "hidden": len(hidden)}}, upsert=True)
-    print("Hidden non-songs", len(hidden), flush=True)
-
-
 def tags_for(title):
     text = clean(title)
     return [mood for mood, pattern in MOODS.items() if re.search(r"\b(" + pattern + r")\b", text)]
+
+
+# "Happy" is also a common name and a greeting
+NOT_A_MOOD = re.compile(
+    r"\bhappy (?:new year|birth ?day|anniversary|returns|wedding|days|raj|raikoti|singh|lucky|holi|diwali|deepavali"
+    r"|dussehra|navratri|rakhi|raksha bandhan|onam|pongal|ugadi|sankranti|lohri|eid|christmas"
+    r"|(?:mothers?|fathers?|mother s|father s|womens?|women s|friendship|valentines?|valentine s|independence|republic) day"
+    r"|\w)\b|\b\w+ joy\b(?! songs?\b)")
+# Rarely names, so these count anywhere in a title
+PLAIN = r"sad|heartbreak|lofi|lo fi|instrumental|lullaby|relaxing|soothing|romantic|remix|80s|90s"
+# Often names, so these count only next to a word for music
+DOUBTFUL = r"dj|joy|retro|old|classic|soft"
+KIND = (r"(?:songs?|hits?|version|melody|melodies|lofi|lo fi|mix|remix|mashup|duet|vibes|flip|trap|beats?|tunes?|music"
+        r"|numbers?|theme|playlist|jukebox|cover|सॉन्ग)")
+BETWEEN = (r"(?:(?:new|latest|best|top|super|superhit|hit|evergreen|video|audio|lyrical|full|movie|film|folk|wedding|bollywood"
+           r"|bhakti|devotional|and|goan|sad|love|romantic|happy|old|retro|classic|90s|80s|party|dance|dj|chill|"
+           + "|".join(LANGUAGES).lower() + r") ){0,4}")
+
+
+def song_moods(title):
+    """Moods a video title really describes. Its other parts name films, singers and actors."""
+    raw = re.sub(r"\b([89]0)[\u2019']s\b", r"\1s", title)
+    brackets = [clean(part) for part in re.findall(r"[(\[]([^()\[\]]*)[)\]]", raw)]
+    parts = [NOT_A_MOOD.sub(" ", clean(part)) for part in re.split(r"[|\u2502\u0964#]|\s(?:ll|II|l)\s", re.sub(r"[(\[][^()\[\]]*[)\]]", " | ", raw))]
+    name = next((part for part in parts if part.strip()), "")
+    everything = " | ".join(parts + brackets)
+    moods = []
+    for mood, pattern in MOODS.items():
+        word = r"\b(?:" + pattern + r")\b"
+        if (any(re.fullmatch(PLAIN, hit) for hit in re.findall(word, everything))
+                or any(not re.fullmatch(DOUBTFUL, hit) for hit in re.findall(word, name))
+                or re.search(word + r" " + BETWEEN + KIND + r"\b", everything)
+                or mood == "calm" and re.search(r"\b(?!" + KIND + r"\b)" + BETWEEN.replace("{0,4}", "{1,4}") + r"melod(?:y|ies)\b", everything)
+                or any(re.fullmatch(word + r"(?: " + KIND + r")?", part) for part in brackets)):
+            moods.append(mood)
+    return moods
 
 
 def regional_track(video):
@@ -120,6 +142,36 @@ def regional_track(video):
         track["languages"] = [audio]
     track["terms"] = tokens(title + " " + artist)
     return track
+
+
+def recheck_titles(catalog):
+    """Apply the current title rules once to songs stored earlier: hide non-songs, drop mood tags that came from names."""
+    state = catalog.db["regional_progress"]
+    if state.find_one({"_id": "song_filter", "version": TITLE_RULES}):
+        return
+    songs = catalog.discovery
+    hidden, wrong = [], {}
+    for row in songs.find({"key": {"$regex": "^yt:"}, "matched": True}, {"track_name": 1, "mood_tags": 1}):
+        title = row.get("track_name") or ""
+        if not is_song(title):
+            hidden.append(row["_id"])
+            continue
+        # Only tags the old rule read from this title; tags from a mood playlist stay
+        found = set(tags_for(title)) & set(row.get("mood_tags") or [])
+        extra = found and found - set(song_moods(title))
+        if extra:
+            wrong.setdefault(tuple(sorted(extra)), []).append(row["_id"])
+
+    def update(ids, change):
+        for i in range(0, len(ids), 500):
+            songs.update_many({"_id": {"$in": ids[i:i+500]}}, change)
+
+    update(hidden, {"$set": {"matched": False, "not_song": True}})
+    for moods, ids in wrong.items():
+        update(ids, {"$pull": {"mood_tags": {"$in": list(moods)}}})
+    retagged = sum(map(len, wrong.values()))
+    state.update_one({"_id": "song_filter"}, {"$set": {"version": TITLE_RULES, "hidden": len(hidden), "retagged": retagged}}, upsert=True)
+    print("Hidden non-songs", len(hidden), "corrected moods", retagged, flush=True)
 
 
 def catalog_sample(db, removed=0):
@@ -187,7 +239,7 @@ def maintain_catalog(catalog):
 
 def index_playlist(collection, catalog, language, playlist, pages=5, checkpoint=None, occasion=None):
     snippet = playlist["snippet"]
-    playlist_tags = tags_for(snippet["title"])
+    playlist_tags = tags_for(NOT_A_MOOD.sub(" ", clean(snippet["title"])))
     playlist_id = playlist["id"]["playlistId"]
     saved = checkpoint.find_one({"_id": playlist_id}) if checkpoint is not None else None
     if saved and saved.get("finished"):
@@ -208,7 +260,7 @@ def index_playlist(collection, catalog, language, playlist, pages=5, checkpoint=
             if not track:
                 continue
             title, video_id = track["track_name"], track["video_id"]
-            tags = tags_for(title) or playlist_tags
+            tags = song_moods(title) or playlist_tags
             added_tags = {"mood_tags": {"$each": tags}}
             if "languages" not in track and language:
                 added_tags["languages"] = language
@@ -446,7 +498,7 @@ def start_expansion(catalog):
             except Exception as exc:
                 LOG.warning("Catalog indexes: %s", type(exc).__name__)
             try:
-                hide_non_songs(catalog)
+                recheck_titles(catalog)
             except Exception as exc:
                 LOG.warning("Song filter: %s", type(exc).__name__)
             try:

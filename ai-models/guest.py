@@ -10,7 +10,7 @@ from flask import Blueprint, g, jsonify, request
 from markupsafe import escape
 from pymongo.database import Database
 
-from mood_journey import POINTS
+from mood_journey import POINTS, fit, nearby, opposite
 from operations import tally
 from playback_catalog import song_key
 from regional_catalog import LANGUAGES
@@ -44,9 +44,18 @@ def guest_pages(db, catalog, limiter):
         wanted = {"matched": True, "languages": language}
         rows = list(catalog.discovery.aggregate([{"$match": {**wanted, "mood_tags": mood}}, {"$sample": {"size": 120}}]))
         if len(rows) < 15:
-            rows += list(catalog.discovery.aggregate([{"$match": wanted}, {"$sample": {"size": 60}}]))
+            # Too few songs for this mood: add nearby moods, then untagged songs, never opposite moods
+            for tags in ({"$in": nearby(mood), "$nin": opposite(mood)}, {"$nin": opposite(mood)}):
+                rows += list(catalog.discovery.aggregate([{"$match": {**wanted, "mood_tags": tags}}, {"$sample": {"size": 60}}]))
+                if len(rows) >= 15:
+                    break
+
+        def why(tags):
+            if fit(mood, tags) == 0.5:
+                return f"{language} · {next(m for m in nearby(mood) if m in tags)}, close to {mood}"
+            return f"{language} · {mood}" if mood in tags else f"Popular in {language}"
         songs = list({row["video_id"]: {**{k: row.get(k) for k in FIELDS}, "mood": mood, "playable": True,
-                                        "why": f"{language} · {mood}" if mood in (row.get("mood_tags") or []) else f"Popular in {language}"}
+                                        "why": why(row.get("mood_tags") or [])}
                       for row in rows}.values())
         with lock:
             pools[key] = (time.monotonic() + POOL_SECONDS, songs)

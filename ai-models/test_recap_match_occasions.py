@@ -19,7 +19,7 @@ def song(i, title="Song", language="Tamil", mood="calm", **more):
     video = f"abcdefg{i:04}"
     return {"key": "yt:" + video, "video_id": video, "file_url": "https://www.youtube.com/watch?v=" + video, "cover_url": "",
             "track_name": f"{title} {i}", "artist_name": f"A{i}", "matched": True, "languages": [language],
-            "mood_tags": [mood], "terms": [*title.lower().split(), str(i)], **more}
+            "mood_tags": [mood], "terms": [*title.lower().split(), str(i)]} | more
 
 
 class Tests(unittest.TestCase):
@@ -39,6 +39,18 @@ class Tests(unittest.TestCase):
         for api in (guests, occasions, match_pages(self.db, pool, limiter), recap_pages(self.db)):
             app.register_blueprint(api)
         self.client = app.test_client()
+
+    def test_short_moods_are_filled_from_nearby_moods_never_opposite_ones(self):
+        self.db.discovery.insert_many([song(i, mood=mood) for i, mood in enumerate(["happy"] * 2 + ["party"] * 20 + ["sad"] * 20)])
+        self.db.discovery.insert_one(song(90, mood="party", mood_tags=["party", "sad"]))
+        ask = lambda mood: self.client.post("/api/guest/mix", json={"mood": mood, "languages": ["Tamil"]}).json["tracks"]
+        for _ in range(3):
+            tracks = ask("happy")
+            self.assertEqual(len(tracks), 10)
+            for track in tracks:
+                self.assertNotIn("sad", track["mood_tags"])
+                self.assertEqual(track["why"], "Tamil · happy" if "happy" in track["mood_tags"] else "Tamil · party, close to happy")
+        self.assertTrue(all(track["mood_tags"] == ["sad"] for track in ask("sad")))
 
     def test_recap_counts_only_my_month_in_my_time_zone(self):
         entry = lambda who, mood, when: {"username": who, "mood": mood, "timestamp": when}

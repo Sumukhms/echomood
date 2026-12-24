@@ -12,6 +12,28 @@ def distance(a, b):
     return sum((x-y)**2 for x, y in zip(a, b))
 
 
+def nearby(mood):
+    """Moods close enough to fill in when a language has few songs for this one, nearest first. Sad is only ever asked for."""
+    gaps = {other: distance(POINTS[mood], point) for other, point in POINTS.items() if other not in (mood, "sad")}
+    return sorted((other for other, gap in gaps.items() if gap <= 18), key=gaps.get)
+
+
+def opposite(mood):
+    return [other for other, point in POINTS.items() if distance(POINTS[mood], point) > 40]
+
+
+def fit(mood, tags):
+    """1 for the mood itself, 0.5 for one nearby, 0 when unknown, -0.5 for an opposite mood."""
+    tags = set(tags or [])
+    if mood in tags:
+        return 1
+    if mood not in POINTS or not tags:
+        return 0
+    if tags & set(opposite(mood)):
+        return -0.5
+    return 0.5 if tags & set(nearby(mood)) else 0
+
+
 def journey_stages(start, end):
     midpoint = [(x+y)/2 for x, y in zip(POINTS[start], POINTS[end])]
     bridge = min((m for m in POINTS if m not in (start, end)),

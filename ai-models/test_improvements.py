@@ -8,7 +8,7 @@ from pymongo import DeleteOne
 
 from party import party_pages
 from playback_catalog import PlaybackCatalog, tokens
-from regional_catalog import hide_non_songs, is_song, refresh_catalog, regional_track, maintain_catalog
+from regional_catalog import is_song, maintain_catalog, recheck_titles, refresh_catalog, regional_track, song_moods
 
 
 class CatalogTests(unittest.TestCase):
@@ -71,6 +71,33 @@ class CatalogTests(unittest.TestCase):
                       "Trailer Song", "Kesariya Lyrical | Brahmastra", "ಹಾಡು | Kannada Movie"):
             self.assertTrue(is_song(title), title)
 
+    def test_names_and_films_are_not_moods(self):
+        for title, moods in (
+                ("Main Tan Vi Pyar Kardan (Full Video) | Happy Raikoti | Latest Punjabi Song", []),
+                ("Yaaran Di Gaddi (Lofi) Happy Raikoti | All In One", ["focused"]),
+                ("Lovely FULL VIDEO Song | Shah Rukh Khan | Happy New Year", []),
+                ("Sugar Baby X Mascara | Trisha | Alexandra Joy", []),
+                ("Punnagaiye - RETRO | Suriya | Karthik Subbaraj", []),
+                ("Oh My Dear Brother - Audio Song | Chill Bro", []),
+                ("Kuthe Gela | Marathi Lofi Flip | DJ Deepsi", ["focused"]),
+                ("All Time Happy - Video Song | Saba Nayagan", ["happy"]),
+                ("Baanige Bhoomige Song (Happy) | Shrungara Raja", ["happy"]),
+                ("Premakke Premada - Happy Song | Lorry Driver", ["happy"]),
+                ("I Think I am in Love - 8K Video Song | Paper Boy", ["romantic"]),
+                ("Jeevinchu Prema | Pelli Kanuka | 90s Telugu Sad Love Song", ["sad", "romantic", "nostalgic"]),
+                ("Dhare Chumbisi | Deewana Kannada | 90\u2019s Kannada Melody", ["calm", "nostalgic"]),
+                ("Pillaa Raa DJ Song - Audio | RX 100", ["party"])):
+            self.assertEqual(song_moods(title), moods, title)
+
+    def test_stored_moods_from_names_are_removed(self):
+        self.db.discovery.insert_many([
+            {"key": "yt:a", "matched": True, "track_name": "Roka | Happy Raikoti | Sad Song", "mood_tags": ["happy", "sad"]},
+            {"key": "yt:b", "matched": True, "track_name": "Kesariya", "mood_tags": ["happy"]},  # from a mood playlist
+        ])
+        recheck_titles(self.catalog)
+        tags = {row["key"]: row["mood_tags"] for row in self.db.discovery.find({"track_name": {"$in": ["Roka | Happy Raikoti | Sad Song", "Kesariya"]}})}
+        self.assertEqual(tags, {"yt:a": ["sad"], "yt:b": ["happy"]})
+
     def test_non_songs_are_neither_added_nor_kept(self):
         self.video["snippet"]["title"] = "Big Film - Official Trailer"
         self.assertIsNone(regional_track(self.video))
@@ -79,11 +106,11 @@ class CatalogTests(unittest.TestCase):
             {"key": "yt:b", "matched": True, "track_name": "Real Song"},
             {"key": "teaser|someone", "matched": True, "track_name": "Teaser"},  # a chosen song, not a YouTube title
         ])
-        hide_non_songs(self.catalog)
+        recheck_titles(self.catalog)
         self.assertEqual(set(self.db.discovery.distinct("key", {"matched": True})) & {"yt:a", "yt:b", "teaser|someone"},
                          {"yt:b", "teaser|someone"})
         self.db.discovery.update_one({"key": "yt:a"}, {"$set": {"matched": True}})
-        hide_non_songs(self.catalog)  # runs once only
+        recheck_titles(self.catalog)  # runs once only
         self.assertTrue(self.db.discovery.find_one({"key": "yt:a"})["matched"])
 
 
