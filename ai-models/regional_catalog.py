@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 import requests
 from pymongo import DeleteOne, ReturnDocument, UpdateOne
 
+from mood_journey import fit
 from playback_catalog import PlaybackCatalog, clean, tokens
 from youtube_import import youtube_page
 
@@ -237,7 +238,8 @@ def maintain_catalog(catalog):
     songs.create_index("occasions", sparse=True)
 
 
-def index_playlist(collection, catalog, language, playlist, pages=5, checkpoint=None, occasion=None):
+def index_playlist(collection, catalog, language, playlist, pages=5, checkpoint=None, occasion=None, mood=None):
+    """`mood` is what the whole playlist is for; songs whose own title says the opposite don't get it."""
     snippet = playlist["snippet"]
     playlist_tags = tags_for(NOT_A_MOOD.sub(" ", clean(snippet["title"])))
     playlist_id = playlist["id"]["playlistId"]
@@ -260,7 +262,10 @@ def index_playlist(collection, catalog, language, playlist, pages=5, checkpoint=
             if not track:
                 continue
             title, video_id = track["track_name"], track["video_id"]
-            tags = song_moods(title) or playlist_tags
+            own = song_moods(title)
+            tags = own or playlist_tags
+            if mood and mood not in tags and fit(mood, own) >= 0:
+                tags = [*tags, mood]
             added_tags = {"mood_tags": {"$each": tags}}
             if "languages" not in track and language:
                 added_tags["languages"] = language
@@ -422,6 +427,53 @@ def expand_channels(catalog):
             print("Provider rejected further list requests", flush=True)
 
 
+# Truly happy songs are the scarcest: few titles say so, and most that do mean a name
+HAPPY_PLAYLIST = re.compile(r"\b(?:happy|feel(?:ing?)? good|upbeat|peppy|cheerful|mood booster)\b")
+OTHER_PLAYLIST = re.compile(r"\b(?:birthday|kids|children|rhymes|bhajans?|devotional|sad|sleep|movie|film)\b")
+HAPPY_FIRST = ("Hindi", "Tamil", "Punjabi")
+HAPPY_ENOUGH = 100
+
+
+def happy_playlist(title, language):
+    title = NOT_A_MOOD.sub(" ", clean(title))
+    named = {name for name in LANGUAGES if name.lower() in title.split()}
+    if "bollywood" in title.split():
+        named.add("Hindi")
+    return named == {language} and bool(HAPPY_PLAYLIST.search(title)) and not OTHER_PLAYLIST.search(title)
+
+
+def gather_happy(catalog, limit=3):
+    """Look for happy playlists in languages short of happy songs; each search runs at most once in two weeks."""
+    if not catalog.api_key_fn() or catalog.discovery is None:
+        return
+    progress = catalog.db["mood_imports"]
+    recent = datetime.utcnow() - timedelta(days=14)
+    regional = LANGUAGES[:LANGUAGES.index("English")]
+    languages = [*HAPPY_FIRST, *(name for name in regional if name not in HAPPY_FIRST)]
+    for words in ("feel good", "happy"):
+        for language in languages:
+            key = f"{language}:{words}"
+            if (progress.find_one({"_id": key, "at": {"$gt": recent}})
+                    or catalog.discovery.count_documents({"matched": True, "languages": language, "mood_tags": "happy"},
+                                                         limit=HAPPY_ENOUGH) >= HAPPY_ENOUGH):
+                continue
+            if limit <= 0:
+                return
+            limit -= 1
+            found = youtube_page("search", catalog, part="snippet", type="playlist", regionCode="IN",
+                                 q=f"{language} {words} songs", safeSearch="moderate")
+            progress.update_one({"_id": key}, {"$set": {"at": datetime.utcnow()}}, upsert=True)
+            playlists = [item for item in found.get("items", []) if happy_playlist(item["snippet"]["title"], language)][:6]
+            added = 0
+            for playlist in playlists:
+                try:
+                    added += index_playlist(catalog.discovery, catalog, language, playlist, pages=4, mood="happy")
+                except requests.HTTPError as error:
+                    if error.response.status_code != 404:
+                        raise
+            print("Happy playlists", language, len(playlists), "new videos", added, flush=True)
+
+
 def underserved(collection):
     counts = {row["_id"]: row["count"] for row in collection.aggregate([
         {"$unwind": "$languages"},
@@ -511,6 +563,11 @@ def start_expansion(catalog):
                     gather(catalog)
             except Exception as exc:
                 LOG.warning("Festival songs: %s", type(exc).__name__)
+            try:
+                if os.getenv("DISABLE_REGIONAL_CATALOG") != "1":
+                    gather_happy(catalog)
+            except Exception as exc:
+                LOG.warning("Happy songs: %s", type(exc).__name__)
             try:
                 if os.getenv("DISABLE_REGIONAL_CATALOG") != "1":
                     expand(catalog, limit=8)
