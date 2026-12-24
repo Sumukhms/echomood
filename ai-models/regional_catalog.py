@@ -4,6 +4,7 @@ import logging
 import os
 import re
 import threading
+import unicodedata
 from datetime import datetime, timedelta, timezone
 
 import requests
@@ -35,6 +36,50 @@ MOODS = {
 LOG = logging.getLogger(__name__)
 
 
+def title_words(pattern):
+    return re.compile(unicodedata.normalize("NFC", pattern))
+
+
+# YouTube files trailers, film scenes and birthday wishes under "Music" too.
+NEVER_SONGS = title_words(
+    r"\b(?:trailers?(?! (?:song|music|theme))|teasers?|making (?:video|of)|song making|motion poster|song promo"
+    r"|promo video|behind the scenes|movie clip|film clip|full movie|press meet)\b"
+    r"|\bwishing\b.*\bhappy\b|happy birthday[\s,!]*(?:@|to the\b)"
+    r"|ट्रेलर|टीज़र|टीजर|ಟ್ರೈಲರ್|ಟ್ರೇಲರ್|ಟೀಸರ್|டிரெய்லர்|ட்ரெய்லர்|டீசர்|ట్రైలర్|ట్రెయిలర్|టీజర్|ട്രെയിലർ|ട്രെയ്‌ലർ|ടീസർ")
+# These also turn up in real song titles, so they only count when nothing else says it is music
+SELDOM_SONGS = title_words(
+    r"\b(?:dialogues?|dialogs?|scenes?|comedy|interview|speech|making|promo|glimpse|first look|audio launch"
+    r"|pre[- ]release event|success meet|podcast|vlog|reaction|review|episode|pravachan|shayari)\b"
+    r"|डायलॉग|ಡೈಲಾಗ್|டயலாக்|డైలాగ్|ഡയലോഗ്")
+MUSIC_WORDS = title_words(
+    r"\b(?:songs?|lyrics?|lyrical|audio|music video|lo-?fi|remix|mix|mashup|cover|bgm|theme|jukebox|karaoke|instrumental"
+    r"|unplugged|reprise|live|perform(?:s|ance|ing)?|sings|singing|bhajans?|aarti|kirtan|ghazal|qawwali|geet|gana)\b"
+    r"|गाना|गीत|ಹಾಡು|பாடல்|పాట|ഗാനം")
+SONG_FILTER = 1  # raise when the patterns above change, so stored songs are checked again
+
+
+def is_song(title):
+    title = unicodedata.normalize("NFC", title).casefold()
+    if NEVER_SONGS.search(title):
+        return False
+    rest = SELDOM_SONGS.sub(" ", title)
+    return rest == title or bool(MUSIC_WORDS.search(rest))
+
+
+def hide_non_songs(catalog):
+    """Check songs stored before the filter existed, once. Hidden entries keep their data."""
+    state = catalog.db["regional_progress"]
+    if state.find_one({"_id": "song_filter", "version": SONG_FILTER}):
+        return
+    songs = catalog.discovery
+    rows = songs.find({"key": {"$regex": "^yt:"}, "matched": True}, {"track_name": 1})
+    hidden = [row["_id"] for row in rows if not is_song(row.get("track_name") or "")]
+    for i in range(0, len(hidden), 500):
+        songs.update_many({"_id": {"$in": hidden[i:i+500]}}, {"$set": {"matched": False, "not_song": True}})
+    state.update_one({"_id": "song_filter"}, {"$set": {"version": SONG_FILTER, "hidden": len(hidden)}}, upsert=True)
+    print("Hidden non-songs", len(hidden), flush=True)
+
+
 def tags_for(title):
     text = clean(title)
     return [mood for mood, pattern in MOODS.items() if re.search(r"\b(" + pattern + r")\b", text)]
@@ -55,6 +100,8 @@ def regional_track(video):
     if not duration or not 75 <= int(duration[1] or 0)*60 + int(duration[2] or 0) <= 720:
         return None
     title = info["title"]
+    if not is_song(title):
+        return None
     artist = info["channelTitle"].removesuffix(" - Topic")
     video_id = video["id"]
     images = info.get("thumbnails", {})
@@ -398,6 +445,10 @@ def start_expansion(catalog):
                     initialized = True
             except Exception as exc:
                 LOG.warning("Catalog indexes: %s", type(exc).__name__)
+            try:
+                hide_non_songs(catalog)
+            except Exception as exc:
+                LOG.warning("Song filter: %s", type(exc).__name__)
             try:
                 refresh_catalog(catalog)
             except Exception as exc:

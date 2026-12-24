@@ -8,7 +8,7 @@ from pymongo import DeleteOne
 
 from party import party_pages
 from playback_catalog import PlaybackCatalog, tokens
-from regional_catalog import refresh_catalog, regional_track, maintain_catalog
+from regional_catalog import hide_non_songs, is_song, refresh_catalog, regional_track, maintain_catalog
 
 
 class CatalogTests(unittest.TestCase):
@@ -60,6 +60,31 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(self.catalog.browse(q, "", language="Kannada")[2], 1)
         self.assertEqual(self.catalog.browse("Kannada", "", language="Hindi")[2], 0)
         self.assertEqual(tokens("ಕನ್ನಡ ಹಾಡು"), ["ಕನ್ನಡ", "ಹಾಡು"])
+
+    def test_non_songs_are_recognised(self):
+        for title in ("Happy Birthday Naina Dialogue | Bangara So Bangaradha Manushya", "@Love - Official Trailer | Ramaraju",
+                      "Secret Soldier - Teaser", "Title Song Teaser", "Father Begs for His Bail - Emotional Scene | Tere Ishk Mein",
+                      "Happy Birthday, @SomeSinger", "Movie Clip 14 - Emotional Scene", "नई फिल्म का टीज़र", "ಚಿತ್ರದ ಟ್ರೈಲರ್"):
+            self.assertFalse(is_song(title), title)
+        for title in ("Tum Hi Ho", "Party Promo Song | Thaman S", "Love Scene (Official Audio)", "Happy Birthday To You",
+                      "Saami Saami Dance Performance | Pushpa Pre-Release Event", "Title Song with Dialogues | Kannada",
+                      "Trailer Song", "Kesariya Lyrical | Brahmastra", "ಹಾಡು | Kannada Movie"):
+            self.assertTrue(is_song(title), title)
+
+    def test_non_songs_are_neither_added_nor_kept(self):
+        self.video["snippet"]["title"] = "Big Film - Official Trailer"
+        self.assertIsNone(regional_track(self.video))
+        self.db.discovery.insert_many([
+            {"key": "yt:a", "matched": True, "track_name": "Big Film - Official Trailer"},
+            {"key": "yt:b", "matched": True, "track_name": "Real Song"},
+            {"key": "teaser|someone", "matched": True, "track_name": "Teaser"},  # a chosen song, not a YouTube title
+        ])
+        hide_non_songs(self.catalog)
+        self.assertEqual(set(self.db.discovery.distinct("key", {"matched": True})) & {"yt:a", "yt:b", "teaser|someone"},
+                         {"yt:b", "teaser|someone"})
+        self.db.discovery.update_one({"key": "yt:a"}, {"$set": {"matched": True}})
+        hide_non_songs(self.catalog)  # runs once only
+        self.assertTrue(self.db.discovery.find_one({"key": "yt:a"})["matched"])
 
 
 class PartyTests(unittest.TestCase):
