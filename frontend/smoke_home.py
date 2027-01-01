@@ -10,6 +10,7 @@ with sync_playwright() as p:
  for case in ['fresh','warm','retry','signedout','expired']:
   page=b.new_page(service_workers="block")
   page.set_default_timeout(11000)
+  if case=="warm":page.set_viewport_size({"width":375,"height":812})
   if case!='signedout':page.add_init_script("""sessionStorage.setItem("echomood_session",JSON.stringify({username:"demo",token:"%s"}))""" % token)
   seen=Counter()
   held=[]
@@ -51,12 +52,15 @@ with sync_playwright() as p:
    if case=="signedout":assert not seen["/api/profile"]
   else:
    page.locator(".quick-play strong").first.wait_for()
+   if case=="warm":
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "mobile overflow"
+    assert page.get_by_text("20 min focus",exact=True).first.is_visible()
    page.wait_for_timeout(400)
    assert seen["/api/profile"]==(2 if case=="retry" else 1),seen
    assert seen["/api/library/home"]==(0 if case=="warm" else 1),seen
    assert seen["/api/listening/daily"]==seen["/api/music/releases"]==1,seen
    assert not page.evaluate("performance.getEntriesByType('resource').some(r=>r.name.includes('/SearchPage-'))")
-   page.get_by_text('Search',exact=True).first.click()
+   next(button for button in page.get_by_text("Search",exact=True).all() if button.is_visible()).click()
    page.wait_for_function("performance.getEntriesByType('resource').some(r=>r.name.includes('/SearchPage-'))")
   print(case,"passed",flush=True)
   page.close()

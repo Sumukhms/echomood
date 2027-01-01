@@ -8,6 +8,32 @@ from regional_catalog import gather_happy, happy_playlist, index_playlist, tags_
 
 
 class RegionalMusicTests(unittest.TestCase):
+    def test_learned_stages(self):
+        from mood_journey import learned_stages
+        row = {"rating": "worse", "track": {"journey_path": ["sad", "calm", "happy"],
+               "mix_id": "a", "mood": "happy"}}
+        self.assertNotEqual(learned_stages("sad", "happy", [row])[0][1], "calm")
+        self.assertEqual(learned_stages("sad", "happy", [row, row, {**row, "rating":"better",
+                         "track": {**row["track"], "mix_id":"b"}}])[0][1], "calm")
+        self.assertEqual(learned_stages("sad", "happy", [{**row, "rating":"better",
+                         "track": {**row["track"], "journey_path":["sad","focused","happy"]}}])[0][1], "focused")
+
+    @patch("regional_catalog.youtube_page")
+    def test_small_language_import(self, page):
+        video = {"id": "ok", "status": {"privacyStatus": "public", "embeddable": True},
+                 "snippet": {"categoryId": "10", "title": "Tulu Song", "channelTitle": "Artist"},
+                 "contentDetails": {"duration": "PT3M15S"}}
+        videos = [video, {**video, "id": "bad", "snippet": {**video["snippet"], "defaultAudioLanguage": "hi"}}]
+        page.side_effect = [{"items": [{"contentDetails": {"videoId": v["id"]}} for v in videos]}, {"items": videos}]
+        collection = Mock()
+        collection.bulk_write.return_value.upserted_count = 1
+        progress = mongomock.MongoClient().test.checkpoints
+        playlist = {"id":{"playlistId":"abc"}, "snippet":{"title":""}}
+        index_playlist(collection, "test", None, playlist, focus="Tulu", checkpoint=progress)
+        self.assertEqual(len(collection.bulk_write.call_args.args[0]), 1)
+        self.assertTrue(progress.find_one({"_id":"Tulu:abc"})["finished"])
+        self.assertEqual(page.call_args_list[0].kwargs["playlistId"], "abc")
+
     def test_video_eligibility(self):
         from regional_catalog import regional_track
         video = dict(id="abcdefghijk", status=dict(privacyStatus="public", embeddable=True),

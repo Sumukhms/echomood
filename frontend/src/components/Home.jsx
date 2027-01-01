@@ -384,7 +384,7 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
   return (
     <div className="w-full max-w-6xl mx-auto pb-10 animate-fade-in space-y-10">
       {/* Greeting + AI DJ */}
-      <section className="studio-hero">
+      <section className="studio-hero" data-mood={nowMood || mix?.mood}>
         <div className="studio-copy">
         <h1 className="page-title sm:text-4xl mb-1">
           {t(greeting)}{username ? `, ${username}` : ""}
@@ -469,7 +469,10 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
           </div>
           <div className="recent-grid">
             {quickSongs.slice(0, 6).map(track => (
-              <button key={track.file_url} onClick={() => onPlayTrack(track, quickSongs)}>
+              <button key={track.file_url} aria-current={isCurrent(track) || undefined} onClick={() => onPlayTrack(track, quickSongs)}>
+                <svg className="quick-play-icon" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="12" cy="12" r="12" fill="currentColor"/><path d="M10 7v10l7-5z" fill="#141219"/>
+                </svg>
                 <img src={track.cover_url || "/logo-small.png"} width="48" height="48" alt="" />
                 <span><strong>{track.track_name}</strong><small>{track.artist_name}</small></span>
               </button>

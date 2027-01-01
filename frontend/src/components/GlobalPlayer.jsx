@@ -176,6 +176,7 @@ export default function GlobalPlayer({
   const trackUrl = currentTrack?.file_url || currentTrack?.preview_url || "";
   const isExternal = isYouTube(resolvedUrl);
   const isUpload = trackUrl.includes("/api/vault/stream/");
+  const swipe = useRef(null);
   const started = useRef(false);
   const skipped = useRef(false);
   const requestedAt = useRef(0);
@@ -1137,7 +1138,7 @@ export default function GlobalPlayer({
 
 
   return (
-    <div ref={playerRootRef} className={`studio-player fixed z-50 transition-all duration-500 ease-in-out ${isFullScreen ? 'inset-0 bg-black/95 ' : `${hasNav ? 'bottom-16' : 'bottom-0'} md:bottom-0 left-0 right-0 border-t border-white/10 bg-black/85 `}`}>
+    <div data-mood={currentTrack?.mood || currentTrack?.mood_tags?.[0]} ref={playerRootRef} className={`studio-player fixed z-50 transition-all duration-500 ease-in-out ${isFullScreen ? 'inset-0 bg-black/95 ' : `${hasNav ? 'bottom-16' : 'bottom-0'} md:bottom-0 left-0 right-0 border-t border-white/10 bg-black/85 `}`}>
       {!isFullScreen && currentTrack && (
         <div aria-hidden className="studio-progress"><div style={{ width: duration ? Math.min(100, currentTime / duration * 100) + "%" : "0%" }} /></div>
       )}
@@ -1473,12 +1474,28 @@ export default function GlobalPlayer({
 
               {/* Artwork & Info (Clicks to expand) */}
               <div 
-                className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer pr-1"
+                className="mini-art flex items-center gap-2 min-w-0 flex-1 cursor-pointer pr-1"
+                role="button" tabIndex={0} aria-label="Open now playing"
+                onKeyDown={e => {
+                  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openFullPlayer(); }
+                }}
+                onTouchStart={e => { swipe.current = e.touches.length === 1 ? e.touches[0] : null; }}
+                onTouchCancel={() => { swipe.current = null; }}
+                onTouchEnd={e => {
+                  const origin = swipe.current;
+                  swipe.current = null;
+                  if (!origin || isGuest || e.touches.length) return;
+                  const dx = e.changedTouches[0].clientX - origin.clientX;
+                  const dy = e.changedTouches[0].clientY - origin.clientY;
+                  if (Math.abs(dx) < 56 || Math.abs(dx) < 2 * Math.abs(dy)) return;
+                  if (dx < 0 && canSkipForward) skipForward();
+                  if (dx > 0 && canSkipBack) playPrevious();
+                }}
                 onClick={openFullPlayer}
               >
                 <img 
-                  src={currentTrack?.cover_url || '/logo-small.png'} 
-                  alt="cover" 
+                  key={trackUrl} src={currentTrack?.cover_url || '/logo-small.png'}
+                  alt=""
                   className="w-10 h-10 rounded object-cover shadow-sm bg-zinc-900 shrink-0"
                 />
                 <div className="min-w-0">

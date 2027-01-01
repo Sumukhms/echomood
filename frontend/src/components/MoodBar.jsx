@@ -97,9 +97,9 @@ export default function MoodBar({ userProfile, username, onResult }) {
   };
 
   // ── Text ────────────────────────────────────────────────────────────────
-  const submitText = async (e) => {
+  const submitText = async (e, requestText = text) => {
     e?.preventDefault();
-    const clean = text.trim();
+    const clean = requestText.trim();
     if (!clean || busy) return;
     setBusy(true);
     setSupport("");
@@ -108,7 +108,7 @@ export default function MoodBar({ userProfile, username, onResult }) {
       const res = await axios.post("http://localhost:5000/api/listening/dj", {
         text: clean, context: conversation?.context, avoid: conversation?.urls,
       });
-      setConversation({ request: clean, context: res.data.context, urls: res.data.tracks.map(t => t.file_url) });
+      setConversation({ request: clean, context: res.data.context, urls: [...res.data.tracks.map(t => t.file_url), ...(conversation?.urls || [])].slice(0, 80) });
       finish(res.data, "text");
     } catch (err) {
       if (err.response?.data?.support) finish(err.response.data);
@@ -274,9 +274,19 @@ export default function MoodBar({ userProfile, username, onResult }) {
         )}
       </form>
 
+      <div className="dj-prompts" aria-label="DJ requests">
+        {(conversation ? ["Make this happier", "Slow it down", "New artists", "More familiar", "Different artists"]
+          : ["20 min focus", "Calm, different artists", "Happy, fresh picks"]).map(prompt =>
+          <button key={prompt} type="button" disabled={busy || isRecording}
+            onClick={() => submitText(null, prompt)}>{prompt}</button>
+        )}
+      </div>
       {conversation && (
         <div className="mt-3 flex flex-wrap gap-2 items-center text-xs text-zinc-300">
           <span className="truncate max-w-full">“{conversation.request}” · {[...conversation.context.languages, conversation.context.mood].join(" · ")}</span>
+          {conversation.context.minutes > 0 && <span>{conversation.context.minutes} min</span>}
+          {conversation.context.unique && <span>One per artist</span>}
+          {conversation.context.mode && <span>{conversation.context.mode}</span>}
           <button className="text-gold-400" onClick={() => { setConversation(null); setStatus(""); }}>Start over</button>
         </div>
       )}

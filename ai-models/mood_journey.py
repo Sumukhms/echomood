@@ -45,8 +45,36 @@ def journey_stages(start, end):
     return [start, bridge, end]
 
 
-def build_journey(collection, start, end, languages, skipped):
-    stages = journey_stages(start, end)
+def learned_stages(start, end, records):
+    """Count one completed, rated transition per mix, for this listener only."""
+    default = journey_stages(start, end)
+    if len(default) != 3:
+        return default, ""
+    scores, seen = {}, set()
+    for row in records:
+        track = row.get("track", {})
+        path = track.get("journey_path") or []
+        key = track.get("mix_id")
+        if (not key or key in seen or len(path) != 3 or path[0] != start or path[-1] != end
+                or track.get("mood") != end or path[1] not in POINTS or path[1] in (start, end, "sad")):
+            continue
+        seen.add(key)
+        scores[path[1]] = scores.get(path[1], 0) + {"better": 1, "worse": -1}.get(row.get("rating"), 0)
+    if not scores:
+        return default, ""
+    best = max(scores, key=scores.get)
+    if scores[best] > 0:
+        return [start, best, end], "A transition you rated better before."
+    if scores.get(default[1], 0) < 0:
+        alternatives = [m for m in POINTS if m not in default and m != "sad" and scores.get(m, 0) >= 0]
+        if alternatives:
+            best = min(alternatives, key=lambda m: distance(POINTS[m], POINTS[start]) + distance(POINTS[m], POINTS[end]))
+            return [start, best, end], "Trying a different middle stage after your last ratings."
+    return default, ""
+
+
+def build_journey(collection, start, end, languages, skipped, stages=None):
+    stages = stages or journey_stages(start, end)
     criteria = {"matched": True, "mood_tags": {"$in": list(POINTS)}}
     if languages:
         criteria["languages"] = {"$in": languages}

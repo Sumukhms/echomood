@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 import requests
 from pymongo import DeleteOne, ReturnDocument, UpdateOne
 
+from catalog_moods import infer, VERSION
 from mood_journey import fit
 from playback_catalog import PlaybackCatalog, clean, tokens
 from youtube_import import youtube_page
@@ -308,11 +309,13 @@ def maintain_catalog(catalog):
     songs.create_index("occasions", sparse=True)
 
 
-def index_playlist(collection, catalog, language, playlist, pages=5, checkpoint=None, occasion=None, mood=None, regional_only=False):
+def index_playlist(collection, catalog, language, playlist, pages=5, checkpoint=None, occasion=None, mood=None, regional_only=False, focus=None):
     """`mood` is what the whole playlist is for; songs whose own title says the opposite don't get it."""
     snippet = playlist["snippet"]
     playlist_tags = tags_for(NOT_A_MOOD.sub(" ", clean(snippet["title"])))
     playlist_id = playlist["id"]["playlistId"]
+    if focus:
+        playlist_id = focus + ":" + playlist_id
     saved = checkpoint.find_one({"_id": playlist_id}) if checkpoint is not None else None
     if saved and saved.get("finished"):
         return 0
@@ -334,6 +337,15 @@ def index_playlist(collection, catalog, language, playlist, pages=5, checkpoint=
             if regional_only and not set(track.get("languages", [language])).intersection(REGIONAL):
                 continue
             title, video_id = track["track_name"], track["video_id"]
+            if focus:
+                # Never infer a language just because a mixed publisher once used it.
+                if not track.get("languages"):
+                    names = clean(title + " " + track["artist_name"]).split()
+                    labels = [lang for lang in REGIONAL if lang.lower() in names]
+                    if labels == [focus]:
+                        track["languages"] = labels
+                if focus not in track.get("languages", []):
+                    continue
             own = song_moods(title)
             tags = own or playlist_tags
             if mood and mood not in tags and fit(mood, own) >= 0:
@@ -343,10 +355,13 @@ def index_playlist(collection, catalog, language, playlist, pages=5, checkpoint=
                 added_tags["languages"] = language
             if occasion:
                 added_tags["occasions"] = occasion
-            writes.append(UpdateOne({"key": "yt:" + video_id}, {
-                "$set": track,
-                "$addToSet": added_tags,
-            }, upsert=True))
+            update = {"$set": track, "$addToSet": added_tags}
+            if not tags:
+                inferred = infer(title)
+                if inferred:
+                    del added_tags["mood_tags"]
+                    update["$setOnInsert"] = {"mood_tags": inferred, "mood_source": VERSION}
+            writes.append(UpdateOne({"key": "yt:" + video_id}, update, upsert=True))
         if writes:
             added += collection.bulk_write(writes, ordered=False).upserted_count
         token = page.get("nextPageToken")
@@ -580,6 +595,46 @@ def underserved(collection):
                   key=lambda lang: counts.get(lang, 0))
 
 
+def grow_small(catalog, per_language=2, pages=2):
+    """Spend bounded list reads on the thinnest languages, even after reaching TARGET."""
+    db = catalog.db
+    progress = db["small_language_imports"]
+    wanted = underserved(catalog.discovery)[:5]
+    total = 0
+    for lang in wanted:
+        usage = db.youtube_usage.find_one({"day": catalog._quota_day()}) or {}
+        if usage.get("list_units", 0) + 1 + 2*pages*per_language > 5150:
+            break
+        rows = catalog.discovery.aggregate([
+            {"$match": {**recent_filter(), "languages": lang, "channel_id": {"$ne": ""}}},
+            {"$group": {"_id": "$channel_id", "n": {"$sum": 1}}},
+            {"$sort": {"n": -1}}, {"$limit": 50}])
+        ids = [r["_id"] for r in rows if r["_id"]]
+        if not ids:
+            continue
+        result = youtube_page("channels", catalog, part="contentDetails", id=",".join(ids))
+        uploads = {i["id"]: i["contentDetails"]["relatedPlaylists"]["uploads"]
+                   for i in result["items"]}
+        done = set(progress.distinct("_id", {"finished": True}))
+        jobs = [uploads[i] for i in ids if i in uploads and lang + ":" + uploads[i] not in done]
+        def ingest(identifier, language=lang):
+            playlist = {"id": {"playlistId": identifier}, "snippet": {"title": ""}}
+            try:
+                return index_playlist(catalog.discovery, catalog, None, playlist, pages=pages,
+                                      checkpoint=progress, focus=language)
+            except requests.HTTPError as exc:
+                if exc.response.status_code not in (400, 404):
+                    raise
+                progress.update_one({"_id": language + ":" + identifier},
+                                    {"$set": {"finished": True}}, upsert=True)
+                return 0
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            added = sum(pool.map(ingest, jobs[:per_language]))
+        print("Small catalog", lang, added, flush=True)
+        total += added
+    return total
+
+
 def expand(catalog, limit=8):
     if not catalog.api_key_fn() or catalog.discovery is None:
         return
@@ -661,6 +716,7 @@ def start_expansion(catalog):
                 LOG.warning("Festival songs: %s", type(exc).__name__)
             try:
                 if os.getenv("DISABLE_REGIONAL_CATALOG") != "1":
+                    grow_small(catalog)
                     gather_happy(catalog)
             except Exception as exc:
                 LOG.warning("Happy songs: %s", type(exc).__name__)
@@ -672,6 +728,13 @@ def start_expansion(catalog):
                         expand_publishers(catalog, rounds=1)
             except Exception as exc:
                 LOG.warning("Regional catalog refresh stopped: %s", type(exc).__name__)
+            try:
+                from catalog_moods import classify
+                scan = catalog.db.regional_progress.find_one({"_id": "mood_scan"}) or {}
+                if scan.get("at", datetime.min) < datetime.utcnow() - timedelta(days=1):
+                    classify(catalog.db, apply=True, since=scan.get("at"))
+            except Exception as exc:
+                LOG.warning("Metadata moods: %s", type(exc).__name__)
             try:
                 catalog_sample(catalog.db)
                 quality_snapshot(catalog.db)

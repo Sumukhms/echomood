@@ -100,6 +100,32 @@ class ListeningTests(unittest.TestCase):
         self.client.delete(api+"history")
         self.assertEqual(self.client.get(api+"weekly").json["total"], 0)
 
+    def test_dj_duration_and_followups(self):
+        url = "/api/listening/dj"
+        first = self.client.post(url, json={"text": "10 minute Tamil focus mix without repeating artists"}).json
+        self.assertTrue(first["context"]["unique"])
+        self.assertEqual(first["context"]["minutes"], 10)
+        self.assertEqual(len(first["tracks"]), 3)
+        second = self.client.post(url, json={"text": "New artists", "context": first["context"]}).json
+        self.assertEqual(second["context"]["mode"], "discover")
+        self.assertEqual(second["context"]["mood"], "focused")
+        self.assertEqual(second["context"]["languages"], ["Tamil"])
+        self.assertFalse(second["felt"])
+        self.assertTrue(second["context"]["unique"])
+        self.assertEqual(len({t["artist_name"] for t in second["tracks"]}), len(second["tracks"]))
+
+    def test_journey_rating_is_private(self):
+        track = {"track_name": "Test", "file_url": "video", "mood": "happy", "mix_id": "a"*32,
+                 "journeyPath": ["sad", "calm", "happy"]}
+        url = "/api/listening/"
+        self.client.post(url+"play", json={"event":"test-event", "track":track})
+        self.assertEqual(self.client.post(url+"outcome", headers={"User":"bob"},
+                         json={"mix_id":"a"*32, "rating":"better"}).status_code, 409)
+        self.client.post(url+"outcome", json={"mix_id":"a"*32, "rating":"better"})
+        row = self.manager.db.listening.find_one({"username":"alice"})
+        self.assertEqual(row["track"]["journey_path"], track["journeyPath"])
+        self.assertEqual(row["rating"], "better")
+
     def test_preferences_and_followup(self):
         daily = self.client.get("/api/listening/daily").json["tracks"]
         self.assertEqual(len(daily), 18)

@@ -1,5 +1,5 @@
 from regional_catalog import LANGUAGES, start_expansion
-from mood_journey import POINTS, build_journey, journey_stages
+from mood_journey import POINTS, build_journey, learned_stages
 import youtube_import
 from party import party_pages
 from listening import listening_pages
@@ -1022,13 +1022,19 @@ def mood_journey():
         return jsonify(message="Choose a catalog language."), 400
     if catalog.discovery is None:
         return jsonify(message="Mood Journey needs a connected song catalog."), 503
-    stages = journey_stages(start, end)
+    past = db_manager.db.listening.find({"username": g.username, "track.journey_path.0": start,
+        "track.journey_path.2": end, "track.mood": end, "rating": {"$exists": True}},
+        {"track": 1, "rating": 1}).sort("at", -1).limit(60)
+    stages, reason = learned_stages(start, end, past)
     skipped = {stage: {str(name).casefold() for name in db_manager.get_user_skips(g.username, stage)}
                for stage in stages}
-    tracks = build_journey(catalog.discovery, start, end, [language] if language else [], skipped)
+    tracks = build_journey(catalog.discovery, start, end, [language] if language else [], skipped, stages=stages)
     if not tracks:
         return jsonify(message="Too few tagged songs for this journey. Try another language or all languages."), 422
-    return jsonify(tracks=tracks, stages=stages)
+    identifier = uuid.uuid4().hex
+    for track in tracks:
+        track["mix_id"] = identifier
+    return jsonify(tracks=tracks, stages=stages, reason=reason)
 
 
 @app.route("/api/library/search", methods=["GET"])

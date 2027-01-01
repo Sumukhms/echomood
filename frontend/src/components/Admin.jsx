@@ -71,6 +71,7 @@ export default function Admin() {
         <p>{number(d.quality.total)} unique videos across all languages. Checked for public embedding in India in the past 30 days. Actual playback can vary.</p>
         <p>{number(d.quality.duplicates)} possible alternate uploads · {number(d.quality.untagged)} without mood tags · {number(d.quality.missing)} missing artwork</p>
         <p>Snapshot {new Date(d.quality.at).toLocaleString()} · Videos can have multiple languages.</p>
+        {d.inference?.stats && <p>Last metadata scan: {number(d.inference.stats.updated)} newly tagged, {number(d.inference.stats.uncertain || 0)} uncertain. Existing labels are preserved.</p>}
         <details><summary>Language coverage</summary>
           <table><thead><tr><th>Language</th><th>Videos</th><th>Mood tagged</th></tr></thead>
             <tbody>{[...d.quality.languages].sort((a,b)=>a[1]-b[1]).map(([lang,n,tagged]) =>

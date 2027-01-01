@@ -194,6 +194,7 @@ def operations(db, catalog, limiter):
             errors=errors.most_common(12), ratings=Counter(ratings.values()), size=size,
             growth=size-sizes[0] if sizes else None, removed=sum(s.get("removed", 0) for s in samples),
             server=server_checks(db), events=events,
+            inference=db.regional_progress.find_one({"_id": "mood_scan"}, {"_id": 0}),
             quality=db.regional_progress.find_one({"_id": "quality"}, {"_id": 0}),
             stalls=totals["stall"],
             timings={key: {"samples": totals[key], "fast": totals[key + "Fast"],

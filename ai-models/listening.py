@@ -41,6 +41,28 @@ def interpret(text, context, fallback):
     return mood or None, languages
 
 
+def dj_options(text, context):
+    """Bounded, session-only instructions. No chat transcripts stored."""
+    phrase = text.casefold().replace("-", " ")
+    minutes = re.search(r"\b(\d{1,3})\s*(?:minutes?|mins?|m)\b", phrase)
+    length = int(minutes[1]) if minutes else context.get("minutes", 0)
+    if type(length) is not int or not 0 <= length <= 90:
+        length = 0
+    unique = context.get("unique") is True
+    if re.search(r"(?:different|unique|no repeat(?:ing|ed)?|without repeating) (?:artists?|singers?)", phrase):
+        unique = True
+    if "allow repeats" in phrase:
+        unique = False
+    mode = context.get("mode") if context.get("mode") in ("discover", "favorites") else "balanced"
+    if re.search(r"discover|new to me|something new|fresh picks|new artists", phrase):
+        mode = "discover"
+    elif re.search(r"favou?rites?|my likes|liked songs|more familiar", phrase):
+        mode = "favorites"
+    elif "balanced" in phrase:
+        mode = "balanced"
+    return {"minutes": length, "unique": unique, "mode": mode}
+
+
 def weekly_summary(rows, today):
     days = [today - timedelta(days=n) for n in range(6, -1, -1)]
     plays, artists, moods = Counter(), Counter(), Counter()
@@ -98,6 +120,10 @@ def listening_pages(manager, catalog, analyzer):
         mood = track.get("mood") or next((m for m in POINTS if isinstance(tags, list) and m in tags), "")
         if isinstance(source.get("mix_id"), str):
             track["mix_id"] = source["mix_id"][:40]
+        path = source.get("journeyPath")
+        if (isinstance(path, list) and len(path) == 3 and all(isinstance(x, str) and x in POINTS for x in path)
+                and len(set(path)) == 3 and mood in path and track.get("mix_id")):
+            track["journey_path"] = path
         track["mood"] = mood if mood in POINTS else ""
         identifier = hashlib.sha256(f"{g.username}\0{event}".encode()).hexdigest()
         try:
@@ -145,7 +171,8 @@ def listening_pages(manager, catalog, analyzer):
             add_to_month(**{"ratings__" + rated["rating"]: -1, "ratings__" + data["rating"]: 1})
         return jsonify(success=True)
 
-    def mix(mood, languages, daily=False, avoid=(), records=None):
+    def mix(mood, languages, daily=False, avoid=(), records=None, options=None):
+        options = options or {}
         if catalog.discovery is None:
             return [], ""
         records = recent() if records is None else records
@@ -199,10 +226,14 @@ def listening_pages(manager, catalog, analyzer):
                 pool.extend(catalog.discovery.find({**criteria, "video_id": {"$in": ids}}))
         previous = {t["file_url"] for t in history[:30]}
         recent_artists = Counter(t.get("artist_name") for t in history[:8])
+        target = options.get("minutes", 0) * 60
+        elapsed = 0
+        mode = options.get("mode")
         def score(t):
             jitter = int(hashlib.sha256((seed + t["video_id"]).encode()).hexdigest()[:4], 16) / 65536
             return (5 * fit(mood, t.get("mood_tags")) + min(3, affinity[t["artist_name"]] / 3)
                     + max(-5, min(3, outcomes[t["artist_name"]])) - 14 * (t["file_url"] in previous)
+                    + (6 if mode == "favorites" and t["artist_name"] in liked else 0)
                     + (2 if t["file_url"] in liked_urls else 0)
                     - min(2, recent_artists[t["artist_name"]]) + jitter)
         def why(t):
@@ -225,18 +256,26 @@ def listening_pages(manager, catalog, analyzer):
         titles = set()
         for item in sorted(pool, key=score, reverse=True):
             artist = item["artist_name"]
-            if item["track_name"].casefold() in skipped or item["file_url"] in used or counts[artist] >= 3:
+            if mode == "discover" and (artist in affinity or item["file_url"] in liked_urls):
+                continue
+            if fit(mood, item.get("mood_tags")) < 0:
+                continue
+            if item["track_name"].casefold() in skipped or item["file_url"] in used or counts[artist] >= (1 if options.get("unique") else 3):
                 continue
             # Ignore common video/lyric suffixes when checking alternate uploads.
             title = recording(item["track_name"])
             if title and (title in titles or title in skip_titles):
                 continue
+            seconds = item.get("seconds") or 210
+            if target and selected and abs(target - elapsed - seconds) >= abs(target - elapsed):
+                continue
+            elapsed += seconds
             titles.add(title)
             used.add(item["file_url"])
             counts[artist] += 1
             track = {k: item[k] for k in ("track_name", "artist_name", "file_url", "cover_url", "video_id", "mood_tags")}
             selected.append({**track, "mood": mood, "why": why(item)})
-            if len(selected) >= (18 if daily else 10):
+            if (target and elapsed >= target) or len(selected) >= (18 if daily else 40 if target else 10):
                 break
         favorite = next((artist for artist in counts if affinity[artist]), None)
         reason = f"Featuring {favorite} from your listening and likes." if favorite else "Selected from the regional catalog."
@@ -249,6 +288,12 @@ def listening_pages(manager, catalog, analyzer):
                 j = next((j for j in range(i+1, len(selected))
                           if selected[j]["artist_name"] != selected[i-1]["artist_name"]), i)
                 selected[i], selected[j] = selected[j], selected[i]
+        if target:
+            reason += f" About {max(1, round(elapsed/60))} minutes."
+        if options.get("unique"):
+            reason += " One track per artist."
+        if mode == "discover":
+            reason += " Artists outside your recent plays and likes."
         return selected, reason
 
     @api.get("/daily")
@@ -279,21 +324,33 @@ def listening_pages(manager, catalog, analyzer):
         if fallback == "blocked":
             return jsonify(message="Try describing the music another way."), 400
         mood, langs = interpret(text, context, fallback)
-        felt = mood
+        options = dj_options(text, context)
+        previous = context.get("mood")
+        adjustment = re.fullmatch(r"(?:same mood|different artists|new artists|fresh picks|my likes|more familiar|without repeating artists|allow repeats|balanced)[.!]?", text.lower())
+        if previous in POINTS and adjustment:
+            mood = previous
+        if previous in POINTS and re.search(r"\b(less energetic|slow it down|softer|gentler)\b", text.lower()):
+            mood = "calm"
+        if previous in POINTS and not mood:
+            mood = previous
+        if not langs and context.get("languages"):
+            langs = [lang for lang in LANGUAGES if lang in context["languages"]]
+        requested = mood
+        felt = None if adjustment else mood
         if not langs or felt:
             tally(manager.db, "read.text." + ("ok" if felt else "unclear"))
-        if not felt and not langs:
+        if not requested and not langs and not any((options["unique"], options["minutes"], options["mode"] != "balanced")):
             return jsonify(message="I couldn't tell the mood from that. Pick one below, or say it another way."), 422
         # Gentle songs for "angry" and for requests without a mood ("Play Kannada songs"),
         # but the Journal only records what the person actually said they feel.
-        mood = felt if felt in POINTS else "calm"
+        mood = requested if requested in POINTS else "calm"
         prefs = manager.get_user_profile(g.username).get("preferences", {})
         preferred = [lang for lang in LANGUAGES if lang in prefs.get("languages", [])]
         avoid = data.get("avoid", [])
-        avoid = [url for url in avoid[:20] if isinstance(url, str)] if isinstance(avoid, list) else []
-        tracks, reason = mix(mood, langs or preferred, avoid=avoid)
+        avoid = [url for url in avoid[:80] if isinstance(url, str)] if isinstance(avoid, list) else []
+        tracks, reason = mix(mood, langs or preferred, avoid=avoid, options=options)
         if not tracks and not langs:
-            tracks, reason = mix(mood, [], avoid=avoid)
+            tracks, reason = mix(mood, [], avoid=avoid, options=options)
         if not tracks:
             return jsonify(message="No more matches in this language yet. Try another language."), 422
         mix_id = uuid.uuid4().hex
@@ -301,6 +358,7 @@ def listening_pages(manager, catalog, analyzer):
             track["mix_id"] = mix_id
         if felt:
             manager.log_mood_history(g.username, felt, "text")
+        extra = {k: v for k, v in options.items() if v and v != "balanced"}
         return jsonify(tracks=tracks, explanation=reason, detected_mood=mood, felt=bool(felt),
-                       context={"mood": mood, "languages": langs})
+                       context={"mood": mood, "languages": langs, **extra})
     return api, mix
