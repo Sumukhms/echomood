@@ -160,11 +160,20 @@ def listening_pages(manager, catalog, analyzer):
                     in_mood = mood == song.get("mood") or mood in (song.get("mood_tags") or [])
                     affinity[artist] += weight * (3 if in_mood else 1)
         outcomes = Counter()
+        rated = set()
         for row in records:
             track = row["track"]
             if track.get("mood") == mood and track.get("artist_name"):
-                outcomes[track["artist_name"]] += {"better": 2, "worse": -3}.get(row.get("rating"), 0)
+                # One vote per artist per mix, even if several of its plays were rated.
+                vote = (track.get("mix_id") or track.get("file_url"), track["artist_name"])
+                if row.get("rating") and vote not in rated:
+                    outcomes[track["artist_name"]] += {"better": 2, "worse": -3}.get(row["rating"], 0)
+                    rated.add(vote)
         skipped = {str(t).casefold() for t in manager.get_user_skips(g.username, mood)}
+        def recording(name):
+            return tuple(tokens(re.split(r"\s+[|\u2013-]\s+|\s*\(", name)[0]))
+        skip_titles = {recording(name) for name in skipped} - {()}
+        liked_urls = {song.get("file_url") for song in likes if song.get("file_url")}
         criteria = {"matched": True, "languages": {"$in": languages} if languages else {"$exists": True}}
         seed = f"{g.username}:{mood}:{datetime.now(timezone.utc).date()}"
         if daily:
@@ -194,10 +203,13 @@ def listening_pages(manager, catalog, analyzer):
             jitter = int(hashlib.sha256((seed + t["video_id"]).encode()).hexdigest()[:4], 16) / 65536
             return (5 * fit(mood, t.get("mood_tags")) + min(3, affinity[t["artist_name"]] / 3)
                     + max(-5, min(3, outcomes[t["artist_name"]])) - 14 * (t["file_url"] in previous)
+                    + (2 if t["file_url"] in liked_urls else 0)
                     - min(2, recent_artists[t["artist_name"]]) + jitter)
         def why(t):
             """The strongest true reason this song was picked."""
             artist = t["artist_name"]
+            if t["file_url"] in liked_urls:
+                return "From your liked songs"
             if outcomes[artist] > 0:
                 return f"You felt better after {artist} before"
             if artist in liked:
@@ -216,8 +228,8 @@ def listening_pages(manager, catalog, analyzer):
             if item["track_name"].casefold() in skipped or item["file_url"] in used or counts[artist] >= 3:
                 continue
             # Ignore common video/lyric suffixes when checking alternate uploads.
-            title = tuple(tokens(re.split(r"\s+[|–-]\s+|\s*\(", item["track_name"])[0]))
-            if title and title in titles:
+            title = recording(item["track_name"])
+            if title and (title in titles or title in skip_titles):
                 continue
             titles.add(title)
             used.add(item["file_url"])

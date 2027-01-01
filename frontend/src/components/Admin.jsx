@@ -40,7 +40,13 @@ export default function Admin() {
     ["Songs started", number(d.starts), "Confirmed player starts"],
     ["Early skips", percent(d.skips,d.starts), d.skips+" manual skips under 30s"],
     ["Playback failures", number(d.failed), "Includes failed lookups"],
-    ["Catalog videos", number(d.size), (d.growth == null ? "No baseline" : (d.growth>=0?"+":"")+number(d.growth)+" since first sample")+" · "+d.removed+" unavailable removed"],
+    ...Object.entries(d.timings || {}).map(([id, value]) => [
+      { songs: "First songs", home: "Complete home", startup: "Track startup" }[id],
+      value.seconds == null ? "No samples" : value.seconds + "s",
+      value.fast + " of " + value.samples + " within " + (id === "home" ? 5 : 2) + "s · mean above",
+    ]),
+    ["Rebuffer events", number(d.stalls || 0), "After playback started"],
+    ["Matched records", number(d.size), (d.growth == null ? "No baseline" : (d.growth>=0?"+":"")+number(d.growth)+" since first sample")+" · "+d.removed+" unavailable removed"],
     ["YouTube searches", number(d.searches)+" / 90", "Today · Pacific time"],
     ["Other YouTube reads", number(d.reads)+" / 9,000", "Today · Pacific time"],
     ["Visitors without an account", number(d.events?.guest ?? 0), number(d.events?.guest_play ?? 0)+" played a song, last 7 days"],
@@ -59,6 +65,19 @@ export default function Admin() {
     {error ? <p role="alert">{error}</p> : !d ? <p role="status">Loading metrics…</p> : <>
       <div className="ops-grid">{cards.map(([title,value,note])=><div className="ops-panel" key={title}>
         <h3>{title}</h3><strong>{value}</strong><p>{note}</p></div>)}</div>
+      {d.quality && <section className="ops-panel catalog-health">
+        <h3>Regional catalog · {number(d.quality.regional)} / {number(d.quality.target)}</h3>
+        <progress aria-label="Regional catalog progress" value={d.quality.regional} max={d.quality.target} />
+        <p>{number(d.quality.total)} unique videos across all languages. Checked for public embedding in India in the past 30 days. Actual playback can vary.</p>
+        <p>{number(d.quality.duplicates)} possible alternate uploads · {number(d.quality.untagged)} without mood tags · {number(d.quality.missing)} missing artwork</p>
+        <p>Snapshot {new Date(d.quality.at).toLocaleString()} · Videos can have multiple languages.</p>
+        <details><summary>Language coverage</summary>
+          <table><thead><tr><th>Language</th><th>Videos</th><th>Mood tagged</th></tr></thead>
+            <tbody>{[...d.quality.languages].sort((a,b)=>a[1]-b[1]).map(([lang,n,tagged]) =>
+              <tr key={lang}><th scope="row">{lang}</th><td>{number(n)}</td><td>{percent(tagged,n)}</td></tr>)}</tbody>
+          </table>
+        </details>
+      </section>}
       <div className="ops-grid ops-detail">
         <Ranking title="Daily active accounts" rows={days} />
         <Ranking title="Mix ratings" rows={["better","same","worse"].map(k=>[k,d.ratings[k]||0])} />

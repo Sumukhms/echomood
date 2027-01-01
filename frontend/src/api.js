@@ -25,13 +25,19 @@ export function readSession() {
   }
 }
 
+let activeOwner = readSession()?.username;
+let generation = 0;
 export function saveSession(session) {
+  if (!sameLogin(session, readSession())) generation++;
+  activeOwner = session.username;
   const [keep, drop] = session.refresh ? [localStorage, sessionStorage] : [sessionStorage, localStorage];
   drop.removeItem(sessionKey);
   keep.setItem(sessionKey, JSON.stringify(session));
 }
 
 export function clearSession() {
+  generation++;
+  activeOwner = undefined;
   window.echoStartup?.stop();
   const refresh = readSession()?.refresh;
   sessionStorage.removeItem(sessionKey);
@@ -42,7 +48,14 @@ export function clearSession() {
 
 // Signing out in one tab signs out the others that shared the session
 window.addEventListener("storage", (event) => {
-  if (event.key === sessionKey && !event.newValue && !readSession()) window.dispatchEvent(new Event(sessionExpiredEvent));
+  if (event.key !== sessionKey && event.key !== null) return;
+  const owner = readSession()?.username;
+  if (owner && owner !== activeOwner) {
+    generation++;
+    window.echoStartup?.stop();
+    window.location.reload();
+  }
+  else if (!owner && activeOwner) window.dispatchEvent(new Event(sessionExpiredEvent));
 });
 
 const expiresSoon = (token) => {
@@ -54,18 +67,24 @@ const expiresSoon = (token) => {
 };
 
 // One renewal at a time, shared by every request that is waiting for it
-let renewing = null;
+const renewals = new Map();
+function sameLogin(a, b) {
+  return !!a && a.username === b?.username &&
+    (a.refresh ? a.refresh === b.refresh : a.token === b.token);
+}
 function renewSession() {
   const session = readSession();
   if (!session?.refresh) return Promise.resolve(null);
-  renewing ??= axios.post(apiBaseUrl + "/api/auth/refresh", { refresh: session.refresh })
+  if (renewals.has(session.refresh)) return renewals.get(session.refresh);
+  const renewing = axios.post(apiBaseUrl + "/api/auth/refresh", { refresh: session.refresh })
     .then(({ data }) => {
       if (readSession()?.refresh !== session.refresh) return null; // signed out meanwhile
       const fresh = { ...session, token: data.token };
       saveSession(fresh);
       return fresh;
     })
-    .finally(() => { renewing = null; });
+    .finally(() => renewals.delete(session.refresh));
+  renewals.set(session.refresh, renewing);
   return renewing;
 }
 
@@ -94,26 +113,39 @@ axios.interceptors.request.use(async (config) => {
   else config.url = url.href;
 
   let session = readSession();
+  if (config.login !== undefined && config.login !== generation) throw new axios.CanceledError();
   if (session && !publicAuthPaths.has(url.pathname)) {
+    if (session.username !== activeOwner) {
+      throw new axios.CanceledError();
+    }
     // If renewing fails, the old token still goes out and the response handler below decides
     if (session.refresh && expiresSoon(session.token)) session = (await renewSession().catch(() => null)) || session;
+    if (!sameLogin(session, readSession())) throw new axios.CanceledError();
+    config.login = generation;
     config.headers.set("Authorization", `Bearer ${session.token}`);
   }
   return config;
 });
 
-axios.interceptors.response.use(undefined, async (error) => {
+axios.interceptors.response.use(response => {
+  if (response.config.login !== undefined && (response.config.login !== generation || activeOwner !== readSession()?.username)) {
+    throw new axios.CanceledError();
+  }
+  return response;
+}, async (error) => {
   const session = readSession();
   const sent = error.config?.headers?.get("Authorization");
-  if (session && sent && error.response?.status === 401) {
+  const login = error.config?.login;
+  if (login !== undefined && (login !== generation || activeOwner !== session?.username)) throw new axios.CanceledError();
+  if (login !== undefined && session && sent && error.response?.status === 401) {
     try {
       const fresh = sent === `Bearer ${session.token}` ? await renewSession() : session;
-      if (fresh && !error.config.retried) return axios({ ...error.config, retried: true });
+      if (fresh && login === generation && sameLogin(session, readSession()) && !error.config.retried) return axios({ ...error.config, retried: true });
     } catch (renewal) {
       // No connection: keep the session and let the person try again
       if (renewal.response?.status !== 401) return Promise.reject(error);
     }
-    if (readSession()) {
+    if (login === generation && sameLogin(session, readSession())) {
       clearSession();
       window.dispatchEvent(new Event(sessionExpiredEvent));
     }

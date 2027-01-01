@@ -87,6 +87,7 @@ export default function GlobalPlayer({
   setRepeatMode,
   playTrackAtIndex,
   removeFromQueue,
+  moveUpcoming,
   isGuest,
   covered = false, // something full-screen is on top: YouTube videos may not play out of sight
   hasNav = true,
@@ -177,14 +178,26 @@ export default function GlobalPlayer({
   const isUpload = trackUrl.includes("/api/vault/stream/");
   const started = useRef(false);
   const skipped = useRef(false);
+  const requestedAt = useRef(0);
+  const stalled = useRef(false);
+  const markStall = useCallback(() => {
+    if (started.current && !stalled.current) {
+      stalled.current = true;
+      report("stall");
+    }
+  }, []);
   const markStarted = useCallback(() => {
+    stalled.current = false;
     if (started.current || !currentTrack) return;
     started.current = true;
+    if (requestedAt.current) report("startup", { ms: Math.round(performance.now() - requestedAt.current) });
     report("start", { mood: currentTrack.mood || currentTrack.mood_tags?.[0],
       language: currentTrack.languages?.[0], video: currentTrack.video_id });
   }, [currentTrack]);
   const recorded = useRef(false);
   useEffect(() => {
+    requestedAt.current = performance.now();
+    stalled.current = false;
     recorded.current = false;
     started.current = false;
     skipped.current = false;
@@ -206,7 +219,7 @@ export default function GlobalPlayer({
   // Latest props for long-lived YouTube player callbacks (which are created once per video)
   const latestRef = useRef({ playNext, repeatMode, queueLength: queue.length });
   useEffect(() => {
-    latestRef.current = { playNext, repeatMode, queueLength: queue.length, isGuest,
+    latestRef.current = { playNext, repeatMode, queueLength: queue.length, isGuest, video: currentTrack?.video_id,
       canAdvance: currentTrackIndex + 1 < queue.length || isEndlessSession ||
         (queue.length > 1 && (repeatMode === 1 || isShuffle)) };
   });
@@ -215,7 +228,7 @@ export default function GlobalPlayer({
   const recover = useCallback((reason) => {
     if (advanceTriggeredRef.current) return;
     advanceTriggeredRef.current = true;
-    report("failure", {reason});
+    report("failure", {reason, ...(reason === "video" && { video: latestRef.current.video })});
     setPlaybackSource("unavailable");
     setIsPlaying(false);
     const state = latestRef.current;
@@ -442,6 +455,7 @@ export default function GlobalPlayer({
             },
             onStateChange: (event) => {
               if (disposed || advanceTriggeredRef.current) return;
+              if (event.data === window.YT.PlayerState.BUFFERING) markStall();
               if (event.data === window.YT.PlayerState.PLAYING) {
                 if (hiddenOnPhone()) { event.target.pauseVideo(); setIsPlaying(false); return; }
                 markStarted();
@@ -822,11 +836,12 @@ export default function GlobalPlayer({
   // (Automatic advances at the end of a song are not skips.)
   const skipForward = useCallback(() => {
     const t = currentTrack;
-    if (started.current && !skipped.current && !isGuest && currentTime < 30) {
+    const early = started.current && !skipped.current && !isGuest && currentTime < 30;
+    if (early) {
       skipped.current = true;
       report("skip");
     }
-    if (username && t?.track_name && playbackSource === "video" && currentTime < 30 && !isGuest) {
+    if (early && username && t?.track_name && playbackSource === "video") {
       axios.post("http://localhost:5000/api/feedback", {
         track_name: t.track_name,
         artist_name: t.artist_name || "",
@@ -1049,16 +1064,19 @@ export default function GlobalPlayer({
   const canSkipForward = true;
 
   const queueList = (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2 player-queue">
+      <p className="queue-summary" aria-live="polite">{currentTrackIndex + 1} / {queue.length} · {queue.length - currentTrackIndex - 1} remaining</p>
       {queue.map((track, idx) => {
         const isActive = idx === currentTrackIndex;
         return (
           <div 
             key={idx}
-            onClick={() => playTrackAtIndex && playTrackAtIndex(idx)}
             className={`flex items-center justify-between p-2 rounded-xl group transition-colors cursor-pointer ${ isActive ? 'bg-gold-500/10 border border-gold-500/30' : 'hover:bg-white/5 border border-transparent' }`}
           >
-            <div className="flex items-center gap-3 min-w-0">
+            <button className="flex flex-1 items-center gap-3 min-w-0 text-left"
+              aria-current={isActive ? "true" : undefined} disabled={isGuest}
+              aria-label={"Play " + track.track_name}
+              onClick={() => playTrackAtIndex?.(idx)}>
               <div className="relative w-10 h-10 rounded-md overflow-hidden shrink-0">
                 <img src={track.cover_url || '/covers/calm.png'} className="w-full h-full object-cover" />
                 {isActive && (
@@ -1078,10 +1096,17 @@ export default function GlobalPlayer({
                 <p className="truncate text-xs text-zinc-400">{track.artist_name}</p>
                 {track.why && <p className="truncate text-[11px] text-zinc-400">{track.why}</p>}
               </div>
-            </div>
-            
-            {!isActive && removeFromQueue && (
-              <button aria-label="Remove from queue" 
+            </button>
+            {!isGuest && moveUpcoming && idx > currentTrackIndex && (
+              <div className="queue-actions">
+                {idx > currentTrackIndex + 1 && <button title="Play next" aria-label={"Play next: " + track.track_name}
+                  onClick={() => moveUpcoming(idx, currentTrackIndex + 1)}>Next</button>}
+                {idx < queue.length - 1 && <button title="Move down" aria-label={"Move down: " + track.track_name}
+                  onClick={() => moveUpcoming(idx, idx + 1)}>↓</button>}
+              </div>
+            )}
+            {!isGuest && !isActive && removeFromQueue && (
+              <button aria-label={"Remove from queue: " + track.track_name}
                 onClick={(e) => { e.stopPropagation(); removeFromQueue(idx); }}
                 className="p-2 text-zinc-400 hover:text-red-400 transition-all shrink-0"
               >
@@ -1180,6 +1205,7 @@ export default function GlobalPlayer({
             playNext();
           }
         }}
+        onWaiting={markStall}
         onPlaying={() => { markStarted(); autoSkipsRef.current = 0; setUnavailableNote(""); }}
         onError={() => { if (!isExternal && resolvedUrl) { setAudioError(true); recover("file"); } }}
       />
@@ -1447,7 +1473,7 @@ export default function GlobalPlayer({
 
               {/* Artwork & Info (Clicks to expand) */}
               <div 
-                className="flex items-center gap-3 min-w-0 flex-1 cursor-pointer pr-4"
+                className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer pr-1"
                 onClick={openFullPlayer}
               >
                 <img 
@@ -1463,7 +1489,14 @@ export default function GlobalPlayer({
               </div>
 
               {/* Actions Row */}
-              <div className="flex items-center gap-3 shrink-0">
+              <div className="flex items-center shrink-0 mini-controls">
+                <button type="button" aria-label="Open play queue" aria-expanded={showQueue}
+                  className={showQueue ? "text-gold-400" : "text-zinc-300"}
+                  onClick={() => { setShowLyrics(false); setShowQueue(!showQueue); }}>
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M3 5h18v2H3zm0 6h10v2H3zm0 6h10v2H3zm13-7 6 5-6 5z"/>
+                  </svg>
+                </button>
                 <button 
                   onClick={toggleLike}
                   aria-label="Like this song" aria-pressed={isLiked}
@@ -1706,10 +1739,10 @@ export default function GlobalPlayer({
       </div>
       {/* Up next, beside the docked video so it never covers it */}
       {showQueue && !isFullScreen && (
-        <div className={`absolute bottom-24 right-4 ${isExternal ? "md:right-[388px]" : "md:right-8"} w-80 max-w-[calc(100vw-2rem)] max-h-[60vh] overflow-y-auto bg-zinc-950/95 border border-white/10 rounded-2xl shadow-2xl p-4 z-20 animate-fade-in custom-scrollbar`}>
+        <div className={`absolute bottom-24 right-4 ${isExternal ? "md:right-[388px]" : "md:right-8"} w-[26rem] max-w-[calc(100vw-2rem)] max-h-[60dvh] overscroll-contain overflow-y-auto bg-zinc-950/95 border border-white/10 rounded-2xl shadow-2xl p-4 z-20 animate-fade-in custom-scrollbar`}>
           <div className="flex items-center justify-between mb-4 pb-2 border-b border-white/10">
             <h3 className="text-white font-bold text-lg">{t("Up next")}</h3>
-            <button aria-label="Close queue" onClick={() => setShowQueue(false)} className="text-zinc-400 hover:text-white">✕</button>
+            <button aria-label="Close queue" onClick={() => setShowQueue(false)} className="min-w-11 min-h-11 text-zinc-400 hover:text-white">✕</button>
           </div>
           {queueList}
         </div>

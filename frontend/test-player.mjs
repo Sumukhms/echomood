@@ -15,6 +15,7 @@ const bundle = await build({
       import React from "react";
       import {createRoot} from "react-dom/client";
       import axios from "axios";
+      import {saveSession, readSession, clearSession} from "./src/api";
       import Admin, {SharingControl} from "./src/components/Admin";
       import {report} from "./src/usage";
       import Player from "./src/components/GlobalPlayer";
@@ -33,11 +34,25 @@ const bundle = await build({
         setVolume(){}
       }};
       const root=createRoot(document.getElementById("app"));
-      let n=0;
+      let n=0, moved=null;
       const show=guest=>root.render(<Player key={String(guest)} queue={queue} currentTrackIndex={n}
-          isGuest={guest} repeatMode={0} playNext={()=>{n++;show(false)}}/>);
+          moveUpcoming={(a,b)=>{moved=[a,b]}} isGuest={guest} repeatMode={0} playNext={()=>{n++;show(false)}}/>);
       const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
       async function test(){
+        // A late response from A must never mutate B's page or replay a write as B.
+        for (const code of [200,401]) {
+          saveSession({username:"a",token:"first"});
+          let calls=0;
+          const request=axios.request({url:"http://localhost:5000/api/playlists",method:"post",
+            adapter:async config=>{
+              calls++;
+              saveSession({username:"b",token:"second"});
+              if(code===401)throw {config,response:{status:401}};
+              return {config,status:200,data:"account A"};
+            }}).then(()=>false,err=>axios.isCancel(err));
+          if(!(await request)||calls!==1||readSession()?.username!=="b")throw Error("account switch");
+          clearSession();
+        }
         show(true);
         await wait(1500);
         if(n!==0 || !document.body.textContent.includes("Playback stopped")) throw Error("guest advanced");
@@ -48,6 +63,10 @@ const bundle = await build({
         for(let t=0; t<12000 && !stopped(); t+=200) await wait(200);
         await wait(1500);
         if(!stopped()) throw Error("skip count "+n);
+        document.querySelector('[aria-label="Open play queue"]').click();
+        await wait(250);
+        document.querySelector('[aria-label="Play next: Track 7"]').click();
+        if(String(moved)!=="7,6")throw Error("play next");
         root.render(<ListeningRoom isLiked={()=>false}/>);
         await wait(300);
         Array.from(document.querySelectorAll("button")).find(b=>b.textContent==="History").click();
@@ -67,12 +86,13 @@ const bundle = await build({
         report("visit");report("visit");report("start",{});report("start",{});
         if(events.length!==3 || !events[1].firstMs || events[2].firstMs) throw Error("first play");
         axios.get=async()=>({data:{daily:{"2026-12-01":5},active:5,previous:4,returned:2,starts:10,
-          skips:1,failed:2,firstSeconds:3,samples:2,moods:[["happy",3]],languages:[["Tamil",4]],
+          quality:{regional:90000,target:100000,total:104000,at:new Date(),languages:[["Tulu",200,50]]},
+          timings:{songs:{seconds:1.5,samples:1,fast:1}},skips:1,failed:2,firstSeconds:3,samples:2,moods:[["happy",3]],languages:[["Tamil",4]],
           errors:[["player / video",2]],ratings:{better:3},size:50000,growth:1,removed:3,searches:5,reads:90}});
         root.render(<><Admin/><SharingControl/></>);
         await wait(600);
         const text=document.body.textContent;
-        if(!text.includes("50%") || !text.includes("Tamil") || !text.includes("player / video")) throw Error("dashboard");
+        if(!text.includes("Tulu") || !text.includes("First songs") || !text.includes("50%") || !text.includes("Tamil") || !text.includes("player / video")) throw Error("dashboard");
         document.querySelector("input[type=checkbox]").click();
         report("browser");
         if(events.length!==3) throw Error("opt out");

@@ -18,7 +18,7 @@ export function report(kind, fields = {}) {
       first = true;
       sent.clear();
     }
-    if (["visit", "browser", "promise", "render"].includes(kind)) {
+    if (["visit", "home", "songs", "browser", "promise", "render"].includes(kind)) {
       if (sent.has(kind)) return;
       sent.add(kind);
     }

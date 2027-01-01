@@ -71,6 +71,41 @@ class OperationsTests(unittest.TestCase):
         for value in ["owner","Owner","secret-song","secret-text"]:
             self.assertNotIn(value, str([result,daily,list(self.db.error_daily.find())]))
 
+    def test_catalog_snapshot_and_timings(self):
+        from regional_catalog import quality_snapshot
+        now = datetime.utcnow()
+        for i in range(5):
+            self.db.discovery.insert_one(dict(key="yt:"+str(i), video_id=str(i), matched=i != 3,
+                indexed_at=now-timedelta(days=31 if i == 4 else 0), languages=["Kannada","Tamil"],
+                search_text="same recording" if i < 2 else "new", seconds=140, mood_tags=["happy"] if i else []))
+        snapshot = quality_snapshot(self.db)
+        self.assertEqual(snapshot["regional"], 3)
+        self.assertEqual(snapshot["duplicates"], 1)
+        self.assertEqual(snapshot["untagged"], 1)
+        self.assertEqual(snapshot["languages"][0], ["Kannada", 3, 2])
+        for kind, ms in [("songs", 1600), ("songs", 2400), ("home", 5000), ("startup", 900), ("stall", 0)]:
+            self.assertEqual(self.client.post("/api/usage", headers=self.other,
+                json={"kind":kind, "ms":ms, "track":"private"}).status_code, 204)
+        self.assertEqual(self.client.post("/api/usage", headers=self.other,
+            json={"kind":"home", "ms":True}).status_code, 400)
+        self.assertEqual(self.client.get("/api/admin/overview", headers=self.other).status_code, 403)
+        report = self.client.get("/api/admin/overview", headers=self.admin).json
+        self.assertEqual(report["quality"]["regional"], 3)
+        self.assertEqual(report["timings"]["songs"], {"samples":2, "fast":1, "seconds":2.0})
+        self.assertEqual(report["timings"]["home"]["fast"], 1)
+        self.assertEqual(report["stalls"], 1)
+        self.assertNotIn("private", str(self.db.usage_daily.find_one()))
+
+    def test_failure_schedules_provider_check_only(self):
+        vid = "abcdefghijk"
+        self.db.discovery.insert_one(dict(key="yt:"+vid, video_id=vid, matched=True, indexed_at=datetime.utcnow()))
+        for reason in ("timeout", "video"):
+            self.client.post("/api/usage", headers=self.other, json=dict(kind="failure", reason=reason, video=vid))
+            row = self.db.discovery.find_one()
+            self.assertTrue(row["matched"])
+            self.assertEqual("recheck" in row, reason == "video")
+        self.assertNotIn(vid, str(self.db.usage_daily.find_one()))
+
     def test_reject_bad_events(self):
         for kind in ("invented", None, {}, ["start"]):
             self.assertEqual(self.client.post("/api/usage", headers=self.other, json={"kind":kind}).status_code,400)

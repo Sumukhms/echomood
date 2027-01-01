@@ -2,12 +2,15 @@ from playwright.sync_api import sync_playwright
 from urllib.parse import urlsplit
 from pathlib import Path
 from collections import Counter
+import base64, json, time
+payload = base64.urlsafe_b64encode(json.dumps({"exp": int(time.time()) + 3600}).encode()).decode().rstrip("=")
+token = "fixture." + payload + ".demo"
 with sync_playwright() as p:
  b=p.chromium.launch(channel="chrome",headless=True)
  for case in ['fresh','warm','retry','signedout','expired']:
   page=b.new_page(service_workers="block")
   page.set_default_timeout(11000)
-  if case!='signedout':page.add_init_script("""sessionStorage.setItem("echomood_session",JSON.stringify({username:"demo",token:"fixture"}))""")
+  if case!='signedout':page.add_init_script("""sessionStorage.setItem("echomood_session",JSON.stringify({username:"demo",token:"%s"}))""" % token)
   seen=Counter()
   held=[]
   song=dict(track_name="Demo track",artist_name="Demo",video_id="abcdefghijk")
@@ -26,7 +29,7 @@ with sync_playwright() as p:
     k=u.path
     seen[k]+=1
     if k=="/api/profile":
-     assert r.request.headers.get('authorization')=='Bearer fixture'
+     assert r.request.headers.get('authorization')=='Bearer ' + token
      if case=="expired" or (case=="retry" and seen[k]==1):return r.fulfill(status=401 if case=="expired" else 500,json={},headers=h)
      data={"preferences":{"languages":["Kannada"]},"feed":{"partial":case!="warm","songs":[song],"shelves":{"Kannada picks":[0]}}}
     if k=="/api/library/home":data={"songs":[song],"shelves":{"Kannada Top Hits":[0]}}

@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 class ListeningTests(unittest.TestCase):
     def setUp(self):
-        manager = Mock()
+        manager = self.manager = Mock()
         manager.client = mongomock.MongoClient()
         manager.db = manager.client.test
         manager.get_user_profile.return_value = {"preferences": {"languages": ["Tamil"]}}
@@ -37,6 +37,16 @@ class ListeningTests(unittest.TestCase):
         self.client = app.test_client()
         self.months = manager.db.monthly_listening
 
+    def test_liked_track_and_skipped_alternate(self):
+        self.manager.get_user_favorites.return_value = [
+            dict(track_name="Tamil 7", file_url="Tamil 7", artist_name="7", mood="happy"),
+            dict(track_name="Tamil 8", file_url="Tamil 8", artist_name="8", mood="happy")]
+        self.manager.get_user_skips.return_value = ["Tamil 8 | Official video"]
+        tracks = self.client.get("/api/listening/daily").json["tracks"]
+        self.assertEqual(tracks[0]["track_name"], "Tamil 7")
+        self.assertEqual(tracks[0]["why"], "From your liked songs")
+        self.assertNotIn("Tamil 8", [t["track_name"] for t in tracks])
+
     def test_monthly_totals(self):
         api = "/api/listening/"
         track = self.client.post(api+"dj", json={"text": "calm Tamil"}).json["tracks"][0]
@@ -54,7 +64,9 @@ class ListeningTests(unittest.TestCase):
     @patch("regional_catalog.youtube_page", return_value={"items": []})
     def test_extra_search_keeps_regular_rotation(self, page):
         db = mongomock.MongoClient().test
-        db.discovery.insert_many([{"languages": ["Kannada"]} for _ in range(500)])
+        from datetime import datetime
+        db.discovery.insert_many([{"languages": ["Kannada"], "matched": True,
+                                   "indexed_at": datetime.utcnow(), "video_id": str(i)} for i in range(500)])
         expand(Mock(db=db, discovery=db.discovery), limit=3)
         queries = [call.kwargs["q"] for call in page.call_args_list]
         self.assertEqual(queries, ["Kannada hits songs", "Tamil film songs", "Tamil hits songs"])

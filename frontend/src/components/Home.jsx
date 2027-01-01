@@ -1,3 +1,4 @@
+import { report } from "../usage";
 import { homeGet } from "../api";
 import { useDailyMix } from "./useMusic";
 import ListeningRoom, { DailyArtwork } from "./ListeningRoom";
@@ -72,6 +73,8 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
   const username = currentUser?.username;
   const mix = useDailyMix(username);
   const [artistRequest, setArtistRequest] = useState(null);
+  const [complete, setComplete] = useState(false);
+  const [hasReleases, setHasReleases] = useState(false);
   const [libraryData, setLibraryData] = useState(() => unpackFeed(initialFeed));
   const [isLoading, setIsLoading] = useState(!initialFeed);
   const [error, setError] = useState("");
@@ -133,6 +136,7 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
         setError("");
         const data = reuse || (await load(true)).data;
         if (controller.signal.aborted) return;
+        setComplete(!data.partial);
         setLibraryData(unpackFeed(data));
         if (data.partial) {
           displayed = true;
@@ -141,6 +145,7 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
           const shelves = unpackFeed(full.data);
           if (!controller.signal.aborted && Object.values(shelves).some(rows => rows.length)) {
             setLibraryData(shelves);
+            setComplete(true);
           }
         }
       } catch {
@@ -259,6 +264,17 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
   const firstShelf = Object.entries(libraryData).find(([name, rows]) =>
     name !== "Popular Artists" && rows?.length && rows[0].file_url);
   const quickSongs = firstShelf?.[1] || [];
+  const ready = !!(quickSongs.length && !isLoading);
+  const finished = !!(ready && complete && hasReleases && mix?.tracks?.length);
+  useEffect(() => {
+    if (!ready) return;
+    const frame = requestAnimationFrame(() => {
+      const ms = Math.round(performance.now());
+      report("songs", { ms });
+      if (finished) report("home", { ms });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [ready, finished]);
   const currentKey = currentTrack?.file_url || currentTrack?.preview_url;
   const isCurrent = (t) => !!currentKey && (t.file_url || t.preview_url) === currentKey;
 
@@ -528,7 +544,7 @@ export default function Home({ initialFeed, currentUser, userProfile, onPlayTrac
         </section>
       )}
 
-      <ListeningRoom key={artistRequest?.key || "explore"} artistRequest={artistRequest} mix={mix}
+      <ListeningRoom onReleases={setHasReleases} key={artistRequest?.key || "explore"} artistRequest={artistRequest} mix={mix}
         username={username} currentTrack={currentTrack} onPlayTrack={onPlayTrack} isLiked={isLiked} toggleLike={toggleLike} />
 
       {showJourney ? (

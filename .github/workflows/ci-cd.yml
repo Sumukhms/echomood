@@ -65,6 +65,12 @@ jobs:
         working-directory: frontend
         run: CHROME_BIN="$(command -v google-chrome)" node test-player.mjs
 
+      - name: Check production home startup with intercepted API calls
+        run: |
+          python -m pip install playwright
+          npm --prefix frontend run build
+          python frontend/smoke_home.py
+
   docker-build-test:
     runs-on: ubuntu-latest
     steps:

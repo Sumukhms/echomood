@@ -19,6 +19,19 @@ LANGUAGES = ("Kannada", "Tamil", "Telugu", "Malayalam", "Hindi", "Punjabi", "Ben
              "Rajasthani", "Konkani", "Tulu", "Maithili", "Kashmiri", "Manipuri",
              "Bodo", "Dogri", "Nepali", "Santali", "Sindhi", "Sanskrit", "English",
              "Korean", "Japanese", "Spanish", "French", "German", "Italian")
+REGIONAL = LANGUAGES[:LANGUAGES.index("English")]
+TARGET = 100_000
+
+
+def recent_filter():
+    return {"matched": True, "indexed_at": {"$gte": datetime.utcnow() - timedelta(days=30)},
+            "video_id": {"$type": "string"}}
+
+
+def regional_size(collection):
+    return collection.count_documents({**recent_filter(), "languages": {"$in": list(REGIONAL)}})
+
+
 AUDIO_LANGUAGES = dict(zip(
     "kn ta te ml hi pa bn mr gu or as bho ur bgc raj gom tcy mai ks mni brx doi ne sat sd sa en ko ja es fr de it".split(),
     LANGUAGES))
@@ -115,7 +128,9 @@ def regional_track(video):
     if not info.get("title") or not info.get("channelTitle") or not details.get("duration"):
         return None
     region = details.get("regionRestriction", {})
-    if (not status.get("embeddable") or status.get("privacyStatus") != "public"
+    if (details.get("contentRating", {}).get("ytRating") == "ytAgeRestricted"
+            or status.get("uploadStatus", "processed") != "processed"
+            or not status.get("embeddable") or status.get("privacyStatus") != "public"
             or info.get("categoryId") != "10" or "IN" in region.get("blocked", [])
             or "IN" not in region.get("allowed", ["IN"])):
         return None
@@ -175,6 +190,54 @@ def recheck_titles(catalog):
     print("Hidden non-songs", len(hidden), "corrected moods", retagged, flush=True)
 
 
+def quality_snapshot(db):
+    """Summarize the canonical video rows once per worker pass, never on page load."""
+    from collections import Counter
+    songs = db.discovery
+    match = {**recent_filter(), "key": {"$regex": "^yt:"}}
+    rows = songs.aggregate([
+        {"$match": match},
+        {"$group": {"_id": "$video_id", "languages": {"$first": "$languages"},
+                    "tags": {"$first": "$mood_tags"}, "art": {"$first": "$cover_url"},
+                    "at": {"$first": "$indexed_at"}}},
+        {"$project": {"languages": 1, "at": 1, "art": {"$ne": [{"$ifNull": ["$art", ""]}, ""]},
+                      "tagged": {"$gt": [{"$size": {"$ifNull": ["$tags", []]}}, 0]}}},
+        # Collapse equal language combinations on MongoDB instead of sending
+        # every video to the app worker on each hourly pass.
+        {"$group": {"_id": "$languages", "n": {"$sum": 1}, "oldest": {"$min": "$at"},
+                    "tagged": {"$sum": {"$cond": ["$tagged", 1, 0]}},
+                    "missing": {"$sum": {"$cond": ["$art", 0, 1]}}}},
+    ])
+    coverage, tagged = Counter(), Counter()
+    total = regional = missing = untagged = 0
+    oldest = None
+    for row in rows:
+        total += row["n"]
+        langs = set(row["_id"] or [])
+        if langs.intersection(REGIONAL):
+            regional += row["n"]
+        for lang in langs:
+            coverage[lang] += row["n"]
+            tagged[lang] += row["tagged"]
+        untagged += row["n"] - row["tagged"]
+        missing += row["missing"]
+        if oldest is None or row["oldest"] < oldest:
+            oldest = row["oldest"]
+    # Alternate uploads may be legitimate versions. Flag them, never delete by title.
+    duplicates = list(songs.aggregate([
+        {"$match": {**match, "search_text": {"$type": "string"}, "seconds": {"$gt": 0}}},
+        {"$group": {"_id": {"name": "$search_text", "length": "$seconds"}, "n": {"$sum": 1}}},
+        {"$match": {"n": {"$gt": 1}}},
+        {"$group": {"_id": None, "extra": {"$sum": {"$subtract": ["$n", 1]}}}},
+    ]))
+    result = {"at": datetime.utcnow(), "oldest": oldest, "total": total, "regional": regional,
+              "target": TARGET, "missing": missing, "untagged": untagged,
+              "duplicates": duplicates[0]["extra"] if duplicates else 0,
+              "languages": [[lang, coverage[lang], tagged[lang]] for lang in LANGUAGES]}
+    db.regional_progress.update_one({"_id": "quality"}, {"$set": result}, upsert=True)
+    return result
+
+
 def catalog_sample(db, removed=0):
     now = datetime.utcnow()
     fields = {"$inc": {"removed": removed}, "$setOnInsert": {"at": now}}
@@ -189,13 +252,19 @@ def refresh_catalog(catalog, batches=50):
         return
     collection = catalog.discovery
     cutoff = datetime.now(timezone.utc) - timedelta(days=25)
-    for _ in range(batches):
-        rows = list(collection.find({"indexed_at": {"$lte": cutoff}},
+    for batch in range(batches + 1):
+        # At most one extra, independently verified batch per hourly pass.
+        criteria = {"recheck": {"$exists": True}} if batch == 0 else {"indexed_at": {"$lte": cutoff}}
+        rows = list(collection.find(criteria,
                     {"video_id": 1, "indexed_at": 1}).sort("indexed_at", 1).limit(50))
         if not rows:
+            if batch == 0:
+                continue
             return
         ids = [r["video_id"] for r in rows]
         response = youtube_page("videos", catalog, part="snippet,status,contentDetails", id=",".join(ids))
+        if not isinstance(response.get("items"), list) or response.get("error"):
+            raise ValueError("Incomplete video verification response")
         videos = {item["id"]: item for item in response["items"]}
         writes = []
         missing = []
@@ -204,7 +273,7 @@ def refresh_catalog(catalog, batches=50):
             match = {"_id": row["_id"], "indexed_at": row["indexed_at"]}
             track = regional_track(videos[vid]) if vid in videos else None
             if track:
-                writes.append(UpdateOne(match, {"$set": track}))
+                writes.append(UpdateOne(match, {"$set": track, "$unset": {"recheck": ""}}))
             else:
                 writes.append(DeleteOne(match))
                 missing.append(vid)
@@ -220,6 +289,7 @@ def refresh_catalog(catalog, batches=50):
 def maintain_catalog(catalog):
     # Run in the worker thread so index builds never hold up API startup.
     songs = catalog.discovery
+    songs.create_index("recheck", sparse=True)
     songs.create_index("indexed_at", expireAfterSeconds=30 * 86400)
     catalog.db["video_cache"].create_index("checked_at", expireAfterSeconds=30 * 86400)
     # Backfill only missing fields in bounded writes. Resume safely after restarts.
@@ -238,7 +308,7 @@ def maintain_catalog(catalog):
     songs.create_index("occasions", sparse=True)
 
 
-def index_playlist(collection, catalog, language, playlist, pages=5, checkpoint=None, occasion=None, mood=None):
+def index_playlist(collection, catalog, language, playlist, pages=5, checkpoint=None, occasion=None, mood=None, regional_only=False):
     """`mood` is what the whole playlist is for; songs whose own title says the opposite don't get it."""
     snippet = playlist["snippet"]
     playlist_tags = tags_for(NOT_A_MOOD.sub(" ", clean(snippet["title"])))
@@ -260,6 +330,8 @@ def index_playlist(collection, catalog, language, playlist, pages=5, checkpoint=
         for video in videos.get("items", []):
             track = regional_track(video)
             if not track:
+                continue
+            if regional_only and not set(track.get("languages", [language])).intersection(REGIONAL):
                 continue
             title, video_id = track["track_name"], track["video_id"]
             own = song_moods(title)
@@ -287,33 +359,47 @@ def index_playlist(collection, catalog, language, playlist, pages=5, checkpoint=
     return added
 
 
-def expand_publishers(catalog):
-    """Page through uploads on music channels with an explicit language in their names."""
+def expand_publishers(catalog, rounds=16):
+    """Use language-specific channels or explicit audio metadata on mixed channels."""
     collection = catalog.discovery
     checkpoints = catalog.db["publisher_progress"]
+    counts = {row["_id"]: row["n"] for row in collection.aggregate([
+        {"$match": recent_filter()}, {"$unwind": "$languages"},
+        {"$group": {"_id": "$languages", "n": {"$sum": 1}}}])}
     channels = {}
+    volume = {}
     rows = collection.aggregate([
-        {"$match": {"channel_id": {"$exists": True}}},
-        {"$group": {"_id": "$channel_id", "name": {"$first": "$artist_name"}}},
+        {"$match": {**recent_filter(), "channel_id": {"$ne": ""}, "languages": {"$in": list(REGIONAL)}}},
+        {"$group": {"_id": "$channel_id", "name": {"$first": "$artist_name"},
+                    "n": {"$sum": 1}}},
     ])
     for row in rows:
         names = clean(row["name"]).split()
         matches = [language for language in LANGUAGES if language.lower() in names]
-        if row["_id"] and len(matches) == 1:
+        if not row["_id"]:
+            continue
+        volume[row["_id"]] = row["n"]
+        if len(matches) == 1 and matches[0] in REGIONAL:
             channels[row["_id"]] = matches[0]
+        elif row["n"] >= 4 and not matches:
+            # Mixed publishers are usable only with explicit video audio language.
+            channels[row["_id"]] = None
     jobs = []
     for i in range(0, len(channels), 50):
         ids = list(channels)[i:i+50]
         result = youtube_page("channels", catalog, part="contentDetails", id=",".join(ids))
         for item in result["items"]:
             uploads = item["contentDetails"]["relatedPlaylists"]["uploads"]
-            jobs.append((channels[item["id"]], uploads))
+            jobs.append((channels[item["id"]], uploads, volume[item["id"]]))
 
+    finished = set(checkpoints.distinct("_id", {"finished": True}))
+    jobs = sorted((job for job in jobs if job[1] not in finished),
+                  key=lambda job: (counts.get(job[0], TARGET), -job[2]))
     def ingest(job):
-        language, uploads = job
+        language, uploads, _ = job
         playlist = {"id": {"playlistId": uploads}, "snippet": {"title": ""}}
         try:
-            return index_playlist(collection, catalog, language, playlist, pages=3, checkpoint=checkpoints)
+            return index_playlist(collection, catalog, language, playlist, pages=3, checkpoint=checkpoints, regional_only=True)
         except requests.HTTPError as exc:
             if exc.response.status_code in (400, 404):
                 if exc.response.status_code == 400:
@@ -323,14 +409,24 @@ def expand_publishers(catalog):
 
     print("Regional publishers", len(jobs), flush=True)
     with ThreadPoolExecutor(max_workers=10) as executor:
-        for cycle in range(16):
-            total = collection.count_documents({"matched": True})
-            if total >= 50000 or not jobs:
+        for cycle in range(rounds):
+            total = regional_size(collection)
+            if total >= TARGET or not jobs:
                 break
-            count = min(len(jobs), max(1, (50000 - total + 149) // 150))
-            additions = sum(executor.map(ingest, jobs[:count]))
+            # Leave capacity for scheduled rechecks and playlist imports.
+            budget = catalog.db.youtube_usage.find_one({"day": catalog._quota_day()}) or {}
+            available = (5100 - budget.get("list_units", 0)) // 6
+            if available <= 0:
+                break
+            count = min(available, 36, len(jobs), max(1, (TARGET - total + 99) // 100))
+            results = list(executor.map(ingest, jobs[:count]))
+            additions = sum(results)
             print("Publisher round", cycle+1, "added", additions, "catalog", total+additions, flush=True)
-            jobs = jobs[count:] + jobs[:count]
+            # Continue productive channels on the next page. Rotate exhausted
+            # or low-yield sources to the end, never replay a finished playlist.
+            active = list(zip(jobs[:count], results))
+            jobs = ([job for job, n in active if n >= 40] + jobs[count:]
+                    + [job for job, n in active if n < 40])
             finished = set(checkpoints.distinct("_id", {"finished": True}))
             jobs = [job for job in jobs if job[1] not in finished]
 
@@ -417,9 +513,9 @@ def expand_channels(catalog):
         jobs = [group[index] for index in range(max(map(len, groups.values()), default=0))
                 for group in groups.values() if index < len(group)]
         print("Eligible playlists", len(jobs), sorted(groups), flush=True)
-        total = collection.count_documents({"matched": True})
+        total = regional_size(collection)
         for offset in range(0, min(750, len(jobs)), 16):
-            if total >= 50000 or stop.is_set():
+            if total >= TARGET or stop.is_set():
                 break
             total += sum(executor.map(import_one, jobs[offset:offset+16]))
             print("Playlists processed", offset + 16, "catalog", total, flush=True)
@@ -476,11 +572,11 @@ def gather_happy(catalog, limit=3):
 
 def underserved(collection):
     counts = {row["_id"]: row["count"] for row in collection.aggregate([
-        {"$unwind": "$languages"},
+        {"$match": recent_filter()}, {"$unwind": "$languages"},
         {"$group": {"_id": "$languages", "count": {"$sum": 1}}},
     ])}
     regional = LANGUAGES[:LANGUAGES.index("English")]
-    return sorted((lang for lang in regional if counts.get(lang, 0) < 500),
+    return sorted((lang for lang in regional if counts.get(lang, 0) < 1500),
                   key=lambda lang: counts.get(lang, 0))
 
 
@@ -571,10 +667,14 @@ def start_expansion(catalog):
             try:
                 if os.getenv("DISABLE_REGIONAL_CATALOG") != "1":
                     expand(catalog, limit=8)
+                    budget = catalog.db.youtube_usage.find_one({"day": catalog._quota_day()}) or {}
+                    if budget.get("list_units", 0) < 4800 and regional_size(catalog.discovery) < TARGET:
+                        expand_publishers(catalog, rounds=1)
             except Exception as exc:
                 LOG.warning("Regional catalog refresh stopped: %s", type(exc).__name__)
             try:
                 catalog_sample(catalog.db)
+                quality_snapshot(catalog.db)
             except Exception as exc:
                 LOG.warning("Catalog count: %s", type(exc).__name__)
             threading.Event().wait(3600)

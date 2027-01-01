@@ -34,7 +34,7 @@ export function DailyArtwork({ mix, onPlayTrack }) {
   );
 }
 
-export default function ListeningRoom({ username, onPlayTrack, currentTrack, isLiked, toggleLike, mix, artistRequest }) {
+export default function ListeningRoom({ onReleases, username, onPlayTrack, currentTrack, isLiked, toggleLike, mix, artistRequest }) {
   const [stack, setStack] = useState(() => artistRequest ? [{ type: "artist", name: artistRequest.name }] : []);
   const [revision, setRevision] = useState(0);
   const [historyRevision, setHistoryRevision] = useState(0);
@@ -60,6 +60,7 @@ export default function ListeningRoom({ username, onPlayTrack, currentTrack, isL
     page.type === "artist" ? "/music/artist?" + new URLSearchParams(page.id ? { id: page.id } : { name: page.name }) : null;
   const detail = useResource(path, revision);
   const albums = releases.data?.albums || [];
+  useEffect(() => { if (albums.length) onReleases?.(true); }, [albums.length, onReleases]);
   const recent = history.data?.tracks || [];
   const tracks = detail.data?.tracks || [];
   const active = page.type === "history" ? history : path ? detail : releases;

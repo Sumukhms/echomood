@@ -250,6 +250,16 @@ export default function App() {
     setShowParty(false);
     window.scrollTo({ top: 0 });
   };
+  const moveUpcoming = (from, to) => {
+    if (from <= currentTrackIndex || to <= currentTrackIndex || from === to) return;
+    setQueue(old => {
+      if (!old[from] || !old[to]) return old;
+      const next = old.slice();
+      next.splice(to, 0, next.splice(from, 1)[0]);
+      return next;
+    });
+    setIsShuffle(false);
+  };
   const removeFromQueue = (index) => {
     setQueue(prev => prev.filter((_, i) => i !== index));
     if (index < currentTrackIndex) {
@@ -556,6 +566,7 @@ export default function App() {
           repeatMode={repeatMode}
           setRepeatMode={setRepeatMode}
           playTrackAtIndex={playTrackAtIndex}
+          moveUpcoming={moveUpcoming}
           removeFromQueue={removeFromQueue}
           isEndlessSession={isEndlessSession}
           covered={!!signIn}
@@ -1271,6 +1282,7 @@ export default function App() {
         repeatMode={repeatMode}
         setRepeatMode={setRepeatMode}
         playTrackAtIndex={playTrackAtIndex}
+        moveUpcoming={moveUpcoming}
         removeFromQueue={removeFromQueue}
         isEndlessSession={isEndlessSession}
         isGuest={!!partyCode && !isHost}

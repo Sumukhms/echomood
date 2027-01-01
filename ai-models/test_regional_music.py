@@ -8,6 +8,18 @@ from regional_catalog import gather_happy, happy_playlist, index_playlist, tags_
 
 
 class RegionalMusicTests(unittest.TestCase):
+    def test_video_eligibility(self):
+        from regional_catalog import regional_track
+        video = dict(id="abcdefghijk", status=dict(privacyStatus="public", embeddable=True),
+                     snippet=dict(title="Beautiful melody", channelTitle="Band", categoryId="10"),
+                     contentDetails=dict(duration="PT3M"))
+        self.assertIsNotNone(regional_track(video))
+        video["status"]["uploadStatus"] = "failed"
+        self.assertIsNone(regional_track(video))
+        video["status"]["uploadStatus"] = "processed"
+        video["contentDetails"]["contentRating"] = {"ytRating":"ytAgeRestricted"}
+        self.assertIsNone(regional_track(video))
+
     def test_journey_sequence_skips_and_language(self):
         collection = Mock()
         stages = journey_stages("sad", "happy")

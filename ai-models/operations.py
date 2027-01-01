@@ -15,7 +15,8 @@ from pymongo.errors import PyMongoError
 from mood_journey import POINTS
 from regional_catalog import LANGUAGES
 
-EVENTS = ("visit", "start", "skip", "failure", "browser", "promise", "render")
+TIMINGS = ("songs", "home", "startup")
+EVENTS = TIMINGS + ("stall", "visit", "start", "skip", "failure", "browser", "promise", "render")
 REASONS = ("file", "video", "timeout", "quota", "not_found", "error", "not_configured")
 
 
@@ -110,8 +111,21 @@ def operations(db, catalog, limiter):
         now = datetime.utcnow()
         visitor = visitor_id(g.username)
         increment = {kind: 1}
+        if kind in TIMINGS:
+            ms = data.get("ms")
+            if type(ms) is not int or not 0 <= ms <= 120000:
+                return jsonify(message="Invalid duration"), 400
+            increment[kind + "Ms"] = ms
+            if ms <= (5000 if kind == "home" else 2000):
+                increment[kind + "Fast"] = 1
         if kind == "failure":
             reason = data.get("reason")
+            video = data.get("video")
+            if reason == "video" and isinstance(video, str) and re.fullmatch(r"[\w-]{11}", video):
+                # A client report only schedules an independent provider check.
+                db.discovery.update_one({"key": "yt:" + video, "matched": True,
+                    "indexed_at": {"$exists": True}, "recheck": {"$exists": False}},
+                    {"$set": {"recheck": now}})
             fault("player / " + (reason if reason in REASONS else "unknown"))
         if kind == "start":
             ms = data.get("firstMs")
@@ -152,6 +166,10 @@ def operations(db, catalog, limiter):
             trend[row["at"].date().isoformat()] += 1
             for key in ("start", "failure", "skip", "firstMs", "samples"):
                 totals[key] += row.get(key, 0)
+            totals["stall"] += row.get("stall", 0)
+            for name in TIMINGS:
+                for suffix in ("", "Ms", "Fast"):
+                    totals[name + suffix] += row.get(name + suffix, 0)
             moods.update(row.get("moods", {}))
             languages.update(row.get("languages", {}))
         for row in faults.find({"at": {"$gte": week}}):
@@ -176,6 +194,11 @@ def operations(db, catalog, limiter):
             errors=errors.most_common(12), ratings=Counter(ratings.values()), size=size,
             growth=size-sizes[0] if sizes else None, removed=sum(s.get("removed", 0) for s in samples),
             server=server_checks(db), events=events,
+            quality=db.regional_progress.find_one({"_id": "quality"}, {"_id": 0}),
+            stalls=totals["stall"],
+            timings={key: {"samples": totals[key], "fast": totals[key + "Fast"],
+                           "seconds": round(totals[key + "Ms"] / totals[key] / 1000, 2) if totals[key] else None}
+                     for key in TIMINGS},
             signups=db.users.count_documents(new_accounts),
             firstPlays=db.users.count_documents({**new_accounts, "first_play": {"$exists": True}}),
             searches=budget.get("count", 0), reads=budget.get("list_units", 0))
