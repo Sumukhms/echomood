@@ -26,6 +26,9 @@ STAY_SIGNED_IN = timedelta(days=30)
 STAY_SIGNED_IN_MAX = timedelta(days=180)
 
 
+MISFIT_VOTES = 3  # different people who must agree before a song leaves a mood for everyone
+
+
 class MongoManager:
     def _session_store(self):
         # Created lazily: some tests build MongoManager without __init__
@@ -72,6 +75,7 @@ class MongoManager:
             self.favorites.create_index([("username", 1), ("added_at", -1)])
             self.playlists.create_index("user_id")
             self.feedback.create_index([("username", 1), ("action", 1), ("mood", 1)])
+            self.feedback.create_index([("video_id", 1), ("mood", 1)], sparse=True)
             self.db["mood_history"].create_index([("username", 1), ("timestamp", -1)])
 
     # ── auth ──────────────────────────────────────────────────────────────────
@@ -499,11 +503,32 @@ class MongoManager:
         return True
 
     def get_user_skips(self, username, mood=None):
-        criteria = {"username": username, "action": "skip"}
+        criteria = {"username": username, "action": {"$in": ["skip", "misfit"]}}
         if mood:
             criteria["mood"] = str(mood).strip().lower()
         skips = self.db["feedback"].find(criteria)
         return [skip.get("track_name") for skip in skips if skip.get("track_name")]
+
+    def mark_misfit(self, username, video_id, track_name, artist_name, mood, undo=False):
+        """One listener says a song doesn't fit a mood. It leaves that mood for them at once, and for everyone
+        when enough different people agree. Undoing takes the vote back. True when it has left for everyone."""
+        vote = {"username": username, "action": "misfit", "video_id": video_id, "mood": mood}
+        if undo:
+            self.db["feedback"].delete_many(vote)
+        else:
+            self.db["feedback"].update_one(vote, {"$set": {
+                "track_name": track_name, "artist_name": artist_name, "timestamp": datetime.utcnow()}}, upsert=True)
+        voters = len(self.db["feedback"].distinct("username", {"video_id": video_id, "mood": mood, "action": "misfit"}))
+        agreed = voters >= MISFIT_VOTES
+        song = {"key": "yt:" + video_id}
+        # lost_moods remembers a tag the song really had, so an undo never invents one
+        if agreed:
+            self.db["discovery"].update_one({**song, "mood_tags": mood}, {"$addToSet": {"lost_moods": mood}})
+            self.db["discovery"].update_one(song, {"$addToSet": {"not_moods": mood}, "$pull": {"mood_tags": mood}})
+        elif undo:
+            self.db["discovery"].update_one({**song, "lost_moods": mood}, {"$addToSet": {"mood_tags": mood}})
+            self.db["discovery"].update_one({**song, "not_moods": mood}, {"$pull": {"not_moods": mood, "lost_moods": mood}})
+        return agreed
 
     def log_mood_history(self, username, mood, source):
         username = (username or "").strip()

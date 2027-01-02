@@ -201,7 +201,8 @@ def listening_pages(manager, catalog, analyzer):
             return tuple(tokens(re.split(r"\s+[|\u2013-]\s+|\s*\(", name)[0]))
         skip_titles = {recording(name) for name in skipped} - {()}
         liked_urls = {song.get("file_url") for song in likes if song.get("file_url")}
-        criteria = {"matched": True, "languages": {"$in": languages} if languages else {"$exists": True}}
+        criteria = {"matched": True, "not_moods": {"$ne": mood},
+                    "languages": {"$in": languages} if languages else {"$exists": True}}
         seed = f"{g.username}:{mood}:{datetime.now(timezone.utc).date()}"
         if daily:
             # Rotate the indexed window through YouTube IDs, wrapping at the end.

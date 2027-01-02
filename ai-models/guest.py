@@ -41,7 +41,7 @@ def guest_pages(db, catalog, limiter):
             hit = pools.get(key)
         if hit and hit[0] > time.monotonic():
             return hit[1]
-        wanted = {"matched": True, "languages": language}
+        wanted = {"matched": True, "languages": language, "not_moods": {"$ne": mood}}
         rows = list(catalog.discovery.aggregate([{"$match": {**wanted, "mood_tags": mood}}, {"$sample": {"size": 120}}]))
         if len(rows) < 15:
             # Too few songs for this mood: add nearby moods, then untagged songs, never opposite moods

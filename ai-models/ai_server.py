@@ -35,7 +35,7 @@ from music_recommender import RegionalMusicRecommender
 from voice_analyzer import VoiceEmotionAnalyzer
 from operations import is_admin, operations, tally
 from account_data import account_data
-from guest import guest_pages
+from guest import VIDEO, guest_pages, text
 from mood_match import match_pages
 from occasions import occasion_pages
 from recap import recap_pages
@@ -434,6 +434,20 @@ def record_feedback():
 
     db_manager.record_feedback(username, track_name, artist_name, mood, action)
     return jsonify({"success": True})
+
+
+@app.route("/api/feedback/misfit", methods=["POST"])
+@limiter.limit("60 per hour", key_func=lambda: g.username, exempt_when=lambda: request.method == "OPTIONS")
+def song_misfit():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        payload = {}
+    video, mood, name = payload.get("video_id"), payload.get("mood"), text(payload.get("track_name"), 200)
+    if not isinstance(video, str) or not VIDEO.fullmatch(video) or not isinstance(mood, str) or mood not in POINTS or not name:
+        return jsonify(message="Choose a song from a mood mix."), 400
+    db_manager.mark_misfit(g.username, video, name, text(payload.get("artist_name"), 200), mood, payload.get("undo") is True)
+    forget_home(g.username)
+    return jsonify(success=True)
 
 
 @app.route("/api/mood/correct", methods=["POST"])

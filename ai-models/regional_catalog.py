@@ -330,6 +330,9 @@ def index_playlist(collection, catalog, language, playlist, pages=5, checkpoint=
             break
         videos = youtube_page("videos", catalog, part="snippet,status,contentDetails", id=",".join(ids))
         writes = []
+        # Moods that listeners voted a song out of must not come back with the next import
+        rejected = {row["key"]: row["not_moods"] for row in collection.find(
+            {"key": {"$in": ["yt:" + i for i in ids]}, "not_moods.0": {"$exists": True}}, {"key": 1, "not_moods": 1})}
         for video in videos.get("items", []):
             track = regional_track(video)
             if not track:
@@ -350,6 +353,7 @@ def index_playlist(collection, catalog, language, playlist, pages=5, checkpoint=
             tags = own or playlist_tags
             if mood and mood not in tags and fit(mood, own) >= 0:
                 tags = [*tags, mood]
+            tags = [tag for tag in tags if tag not in rejected.get("yt:" + video_id, ())]
             added_tags = {"mood_tags": {"$each": tags}}
             if "languages" not in track and language:
                 added_tags["languages"] = language

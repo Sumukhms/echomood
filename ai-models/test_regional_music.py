@@ -25,7 +25,7 @@ class RegionalMusicTests(unittest.TestCase):
                  "contentDetails": {"duration": "PT3M15S"}}
         videos = [video, {**video, "id": "bad", "snippet": {**video["snippet"], "defaultAudioLanguage": "hi"}}]
         page.side_effect = [{"items": [{"contentDetails": {"videoId": v["id"]}} for v in videos]}, {"items": videos}]
-        collection = Mock()
+        collection = Mock(**{"find.return_value": []})
         collection.bulk_write.return_value.upserted_count = 1
         progress = mongomock.MongoClient().test.checkpoints
         playlist = {"id":{"playlistId":"abc"}, "snippet":{"title":""}}
@@ -47,7 +47,7 @@ class RegionalMusicTests(unittest.TestCase):
         self.assertIsNone(regional_track(video))
 
     def test_journey_sequence_skips_and_language(self):
-        collection = Mock()
+        collection = Mock(**{"find.return_value": []})
         stages = journey_stages("sad", "happy")
         self.assertEqual(stages, ["sad", "calm", "happy"])
         collection.aggregate.return_value = [
@@ -99,7 +99,7 @@ class RegionalMusicTests(unittest.TestCase):
                     "snippet": {"categoryId": "10", "title": title, "channelTitle": "Artist"}}
         videos = [video("a", "Plain Name"), video("b", "Tune | Romantic Song"), video("c", "Tune | Sad Song")]
         page.side_effect = [{"items": [{"contentDetails": {"videoId": v["id"]}} for v in videos]}, {"items": videos}]
-        collection = Mock()
+        collection = Mock(**{"find.return_value": []})
         collection.bulk_write.return_value.upserted_count = 3
         index_playlist(collection, "test", "Tamil", {"id": {"playlistId": "p"}, "snippet": {"title": "Peppy Tamil Songs"}}, mood="happy")
         tags = [write._doc["$addToSet"]["mood_tags"]["$each"] for write in collection.bulk_write.call_args.args[0]]
@@ -107,7 +107,7 @@ class RegionalMusicTests(unittest.TestCase):
 
     @patch("regional_catalog.youtube_page")
     def test_region_and_duration_filters(self, page):
-        collection = Mock()
+        collection = Mock(**{"find.return_value": []})
         collection.bulk_write.return_value.upserted_count = 1
         video = {"id": "music", "status": {"privacyStatus": "public", "embeddable": True},
                  "snippet": {"categoryId": "10", "title": "Song", "channelTitle": "Artist"},

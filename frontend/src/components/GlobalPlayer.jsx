@@ -853,6 +853,20 @@ export default function GlobalPlayer({
     playNext();
   }, [username, currentTrack, playbackSource, currentTime, isGuest, playNext]);
 
+  // Listeners know better than titles: take this song out of the mood it was played for, and move on.
+  const misfit = () => {
+    if (!username) return askForAccount("Create a free account to fix songs that don't fit a mood.");
+    const vote = { video_id: currentTrack.video_id, track_name: currentTrack.track_name, artist_name: currentTrack.artist_name || "", mood: currentTrack.mood };
+    const send = (undo) => axios.post("http://localhost:5000/api/feedback/misfit", { ...vote, undo });
+    send(false)
+      .then(() => toast.success(t("This song won't play for this mood again."), {
+        label: t("Undo"),
+        run: () => send(true).then(() => toast(t("Song put back."))).catch(() => toast.error(t("Couldn't save that. Try again."))),
+      }))
+      .catch(() => toast.error(t("Couldn't save that. Try again.")));
+    playNext();
+  };
+
   const togglePlayback = useCallback(() => {
     if (!resolvedUrl) return;
     
@@ -1271,6 +1285,11 @@ export default function GlobalPlayer({
                   <h2 className="text-2xl sm:text-3xl font-bold text-white truncate">{currentTrack.track_name}</h2>
                   <p className="text-sm sm:text-base text-zinc-400 truncate mt-1">{currentTrack.artist_name}</p>
                   {currentTrack.why && <p className="text-xs text-zinc-400 mt-1"><span className="text-gold-400">{t("Why this song?")}</span> {currentTrack.why}</p>}
+                  {currentTrack.mood && currentTrack.video_id && !isGuest && (
+                    <button onClick={misfit} className="min-h-[36px] text-xs text-zinc-400 underline underline-offset-4 hover:text-white">
+                      {t("Doesn't fit this mood")}
+                    </button>
+                  )}
                   {isLoadingYoutube ? <span className="block text-xs mt-1 text-zinc-400">Finding full song…</span> : unavailableNote && playbackSource === "unavailable" ? <span className="block text-xs mt-1 text-gold-400">{unavailableNote}</span> : null}
                 </div>
                 <button 

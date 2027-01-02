@@ -100,7 +100,8 @@ def predict(title, rules):
 def classify(db, apply=False, limit=0, since=None):
     from regional_catalog import recent_filter
     songs = db.discovery
-    query = {**recent_filter(), "key": {"$regex": "^yt:"}, "mood_tags.0": {"$exists": False}}
+    query = {**recent_filter(), "key": {"$regex": "^yt:"}, "mood_tags.0": {"$exists": False},
+             "not_moods.0": {"$exists": False}}  # listeners corrected these, so don't guess again
     if since:
         query["indexed_at"] = {"$gte": since}
     training = {**recent_filter(), "mood_tags.0": {"$exists": True}, "mood_source": {"$exists": False}}

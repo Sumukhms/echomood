@@ -85,7 +85,7 @@ class ServerTests(unittest.TestCase):
     def setUp(self):
         self.server.limiter.reset()
         for name in ("mood_history", "vault_audio.files", "vault_audio.chunks", "favorites", "playlists", "event_daily", "sessions",
-                     "shared_mixes", "discovery"):
+                     "shared_mixes", "discovery", "feedback"):
             self.users.db[name].delete_many({})
         self.log = patch.object(self.users, "log_mood_history").start()
         patch.object(self.users, "get_user_skips", return_value=[], create=True).start()
@@ -113,6 +113,40 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/match", json={"mood": "calm"}).status_code, 401)
         self.assertEqual(self.client.get("/api/match/nope").status_code, 404)
         self.assertEqual(self.client.get("/api/recap").status_code, 401)
+
+    def test_a_song_leaves_a_mood_for_me_at_once_and_for_all_when_three_agree(self):
+        video = "abcdefghij1"
+        self.users.db.discovery.insert_one({"key": "yt:" + video, "video_id": video, "mood_tags": ["happy", "sad"]})
+        vote = {"video_id": video, "track_name": "Tujhe Bhula Diya", "artist_name": "A", "mood": "happy"}
+        send = lambda who, **more: self.client.post("/api/feedback/misfit", headers=who, json=vote | more).status_code
+        other = lambda name, **more: self.users.mark_misfit(name, video, "Tujhe Bhula Diya", "A", "happy", **more)
+        tags = lambda: self.users.db.discovery.find_one()["mood_tags"]
+        for bad in ({"mood": "nope"}, {"mood": ["happy"]}, {"video_id": "x"}, {"track_name": " "}):
+            self.assertEqual(send(self.asha, **bad), 400)
+        self.assertEqual(self.client.post("/api/feedback/misfit", json=vote).status_code, 401)
+        for _ in range(4):  # one person can't outvote everyone
+            self.assertEqual(send(self.asha), 200)
+        self.assertFalse(other("b"))
+        self.assertEqual((tags(), self.users.db.feedback.count_documents({"action": "misfit"})), (["happy", "sad"], 2))
+        skips = type(self.users).get_user_skips
+        self.assertEqual((skips(self.users, "asha", "happy"), skips(self.users, "asha", "sad")), (["Tujhe Bhula Diya"], []))
+        self.assertTrue(other("c"))
+        self.assertEqual(tags(), ["sad"])
+        self.assertEqual(self.users.db.discovery.find_one()["not_moods"], ["happy"])
+        other("d")
+        other("d", undo=True)
+        self.assertEqual(tags(), ["sad"])  # three still agree
+        send(self.asha, undo=True)
+        self.assertEqual((sorted(tags()), self.users.db.discovery.find_one()["not_moods"]), (["happy", "sad"], []))
+
+    def test_undo_never_adds_a_mood_the_song_did_not_have(self):
+        video = "abcdefghij2"
+        self.users.db.discovery.insert_one({"key": "yt:" + video, "video_id": video, "mood_tags": ["calm"]})
+        for i in range(3):
+            self.users.mark_misfit(f"v{i}", video, "S", "A", "happy")
+        self.assertFalse(self.users.mark_misfit("v0", video, "S", "A", "happy", undo=True))
+        row = self.users.db.discovery.find_one()
+        self.assertEqual((row["mood_tags"], row["not_moods"]), (["calm"], []))
 
     def test_unread_moods_are_not_saved(self):
         with patch.object(self.server.voice_analyzer, "analyze_file", return_value=None):

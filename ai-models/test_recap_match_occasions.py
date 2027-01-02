@@ -13,6 +13,7 @@ from guest import guest_pages
 from mood_match import match_pages, meeting_moods
 from occasions import FESTIVALS, LEAD_DAYS, TRADITIONS, gather, occasion_pages, upcoming
 from recap import patterns, recap_pages
+from regional_catalog import index_playlist
 
 
 def song(i, title="Song", language="Tamil", mood="calm", **more):
@@ -139,6 +140,43 @@ class Tests(unittest.TestCase):
         self.assertEqual(search.call_count, len(TRADITIONS))
         self.assertEqual([(c.args[3]["snippet"]["title"], c.kwargs["occasion"]) for c in index.call_args_list],
                          [("Best Buddhist chants", "buddhist")])
+
+    @patch("occasions.today_in_india", return_value=date(2027, 1, 2))
+    def test_harvest_festivals_are_searched_in_each_region(self, _today):
+        self.db.discovery.insert_many([song(i, language="Telugu", occasions=["sankranti"]) for i in range(60)])
+        titles = ["Sankranti Songs 2025| Telugu Songs | Pongal Songs |", "Uttarayan Gujarati songs", "Pongal Songs", "Party hits"]
+        page = {"items": [{"id": {"playlistId": t}, "snippet": {"title": t}} for t in titles]}
+        with patch("youtube_import.youtube_page", return_value=page) as search, patch("regional_catalog.index_playlist") as index:
+            gather(self.catalog, limit=6)
+        # Plenty of Telugu songs must not stop the search for the other regions
+        self.assertEqual([c.kwargs["q"] for c in search.call_args_list][:6], [
+            "pongal special songs tamil", "guru gobind singh gurpurab shabad", "sankranti songs kannada",
+            "uttarayan songs gujarati", "magh bihu songs assamese", "pongal songs tamil"])
+        used = {(c.args[2], c.args[3]["snippet"]["title"], c.kwargs["occasion"]) for c in index.call_args_list}
+        self.assertIn(("Gujarati", "Uttarayan Gujarati songs", "sankranti"), used)
+        self.assertIn((None, "Pongal Songs", "pongal"), used)
+        self.assertNotIn("Party hits", {title for _, title, _ in used})
+
+    def test_songs_voted_out_of_a_mood_stay_out(self):
+        self.db.discovery.insert_many([song(i, mood="happy") for i in range(20)])
+        self.db.discovery.insert_many([song(i, mood_tags=[], not_moods=["happy"]) for i in range(20, 60)])
+        for _ in range(3):
+            tracks = self.client.post("/api/guest/mix", json={"mood": "happy", "languages": ["Tamil"]}).json["tracks"]
+            self.assertTrue(len(tracks) == 10 and all(t["mood_tags"] == ["happy"] for t in tracks))
+
+        def page(kind, *_args, **_kw):
+            if kind == "playlistItems":
+                return {"items": [{"contentDetails": {"videoId": f"abcdefg{i:04}"}} for i in (20, 99)]}
+            return {"items": [{"id": f"abcdefg{i:04}", "status": {"embeddable": True, "privacyStatus": "public"},
+                               "snippet": {"title": "Song", "channelTitle": "A", "categoryId": "10"},
+                               "contentDetails": {"duration": "PT4M"}} for i in (20, 99)]}
+        playlist = {"id": {"playlistId": "p"}, "snippet": {"title": "Feel good Tamil songs"}}
+        with patch("regional_catalog.youtube_page", side_effect=page), \
+                patch.object(self.db.discovery, "bulk_write") as write:
+            write.return_value.upserted_count = 0
+            index_playlist(self.db.discovery, self.catalog, "Tamil", playlist, pages=1, mood="happy")
+        added = [row._doc["$addToSet"].get("mood_tags", {}).get("$each", []) for row in write.call_args.args[0]]
+        self.assertEqual(added, [[], ["happy"]])
 
 
 if __name__ == "__main__":

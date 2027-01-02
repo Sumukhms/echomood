@@ -2,10 +2,11 @@
 // <Toaster /> (mounted once in App) listens and shows them above the player.
 export const TOAST_EVENT = "echomood:toast";
 
-export function toast(message, kind = "info") {
-  window.dispatchEvent(new CustomEvent(TOAST_EVENT, { detail: { message, kind } }));
+// `action` adds a button to the message: { label: "Undo", run: () => {} }
+export function toast(message, kind = "info", action) {
+  window.dispatchEvent(new CustomEvent(TOAST_EVENT, { detail: { message, kind, action } }));
 }
-toast.success = (message) => toast(message, "success");
+toast.success = (message, action) => toast(message, "success", action);
 toast.error = (message) => toast(message, "error");
 
 // Copy text and confirm with a toast (replaces blocking alert() popups)

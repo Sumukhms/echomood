@@ -83,7 +83,7 @@ def build_journey(collection, start, end, languages, skipped, stages=None):
     tracks = []
     for index, stage in enumerate(stages):
         pool = [t for t in candidates if t["video_id"] not in used
-                and t["track_name"].casefold() not in skipped[stage]]
+                and t["track_name"].casefold() not in skipped[stage] and stage not in (t.get("not_moods") or [])]
         # Keep enough tracks for the destination even in a small language catalog.
         stages_left = len(stages) - index
         stage_size = min(3, max(1, len(pool) // stages_left))

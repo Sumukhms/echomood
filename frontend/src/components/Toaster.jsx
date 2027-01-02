@@ -16,10 +16,10 @@ export default function Toaster() {
   useEffect(() => {
     const onToast = (e) => {
       const id = ++nextId.current;
-      const { message, kind = "info" } = e.detail || {};
+      const { message, kind = "info", action } = e.detail || {};
       if (!message) return;
-      setItems((list) => [...list.filter((t) => t.message !== message), { id, message, kind }].slice(-3));
-      setTimeout(() => setItems((list) => list.filter((t) => t.id !== id)), kind === "error" ? 5000 : 3000);
+      setItems((list) => [...list.filter((t) => t.message !== message), { id, message, kind, action }].slice(-3));
+      setTimeout(() => setItems((list) => list.filter((t) => t.id !== id)), action ? 7000 : kind === "error" ? 5000 : 3000);
     };
     window.addEventListener(TOAST_EVENT, onToast);
     return () => window.removeEventListener(TOAST_EVENT, onToast);
@@ -39,6 +39,14 @@ export default function Toaster() {
         >
           <span aria-hidden>{ICONS[t.kind]}</span>
           {t.message}
+          {t.action && (
+            <button
+              onClick={() => { setItems((list) => list.filter((item) => item.id !== t.id)); t.action.run(); }}
+              className="shrink-0 min-h-[32px] px-2 font-semibold text-gold-400 hover:underline"
+            >
+              {t.action.label}
+            </button>
+          )}
         </div>
       ))}
     </div>

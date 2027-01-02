@@ -28,7 +28,7 @@ TRADITIONS = {
 # the moon and can move by a day, so every mix stays for a day after. Add 2028 when it is published.
 FESTIVALS = [
     ("2026-12-25", "christmas", "Christmas", "🎄", "christmas xmas carol carols", "christmas songs indian carols"),
-    ("2027-01-14", "sankranti", "Makar Sankranti and Magha Bihu", "🪁", "sankranti sankranthi uttarayan bihu", "makar sankranti songs"),
+    ("2027-01-14", "sankranti", "Makar Sankranti and Magha Bihu", "🪁", "sankranti sankranthi makarsankranti uttarayan utrayan uttrayan bihu", "makar sankranti songs"),
     ("2027-01-15", "pongal", "Pongal", "🌾", "pongal", "pongal special songs tamil"),
     ("2027-01-15", "gurpurab", "Guru Gobind Singh Jayanti", "🪯", "gurbani shabad waheguru gurpurab", "guru gobind singh gurpurab shabad"),
     ("2027-03-06", "shivaratri", "Maha Shivaratri", "🔱", "shivaratri shivratri mahadev bholenath shambho", "maha shivratri songs"),
@@ -54,6 +54,12 @@ FESTIVALS = [
     ("2027-11-14", "nanak", "Guru Nanak Jayanti", "🪯", "nanak gurbani gurpurab waheguru", "guru nanak gurpurab shabad"),
     ("2027-12-25", "christmas", "Christmas", "🎄", "christmas xmas carol carols", "christmas songs indian carols"),
 ]
+# Festivals with a different name or style in each region: one more search per language
+REGIONAL_QUERIES = {
+    "sankranti": {"Telugu": "sankranthi songs telugu", "Kannada": "sankranti songs kannada",
+                  "Gujarati": "uttarayan songs gujarati", "Assamese": "magh bihu songs assamese"},
+    "pongal": {"Tamil": "pongal songs tamil"},
+}
 LEAD_DAYS = {"navratri": 10}  # nine nights, so it starts earlier than the usual five days before
 
 
@@ -131,19 +137,25 @@ def gather(catalog, limit=2):
     if not catalog.api_key_fn() or catalog.discovery is None:
         return
     progress = catalog.db["occasion_imports"]
-    wanted = [(row["id"], row["query"]) for row in upcoming(today_in_india(), lead=21)]
-    wanted += [(key, row[3]) for key, row in TRADITIONS.items()]
+    festivals = upcoming(today_in_india(), lead=21)
+    wanted = [(row["id"], row["query"], None) for row in festivals]
+    wanted += [(row["id"], query, language) for row in festivals
+               for language, query in REGIONAL_QUERIES.get(row["id"], {}).items()]
+    wanted += [(key, row[3], None) for key, row in TRADITIONS.items()]
     recent = datetime.utcnow() - timedelta(days=14)
-    for key, query in wanted:
+    for key, query, language in wanted:
         if limit <= 0:
             return
-        if progress.find_one({"_id": key, "at": {"$gt": recent}}) or catalog.discovery.count_documents(criteria(key), limit=60) >= 60:
+        search, enough = (key + ":" + language, 30) if language else (key, 60)
+        songs = {**criteria(key), **({"languages": language} if language else {})}
+        if progress.find_one({"_id": search, "at": {"$gt": recent}}) or catalog.discovery.count_documents(songs, limit=enough) >= enough:
             continue
         limit -= 1
         found = youtube_page("search", catalog, part="snippet", type="playlist", regionCode="IN", q=query, safeSearch="moderate")
-        progress.update_one({"_id": key}, {"$set": {"at": datetime.utcnow()}}, upsert=True)
+        progress.update_one({"_id": search}, {"$set": {"at": datetime.utcnow()}}, upsert=True)
         # The playlist title must name the occasion, so an unrelated playlist can't fill the mix
         matching = [item for item in found.get("items", [])
                     if set(words_for(key)) & set(clean(item["snippet"]["title"]).split())][:4]
         for item in matching:
-            index_playlist(catalog.discovery, catalog, None, item, pages=2, occasion=key)
+            named = language and language.lower() in clean(item["snippet"]["title"]).split()
+            index_playlist(catalog.discovery, catalog, language if named else None, item, pages=2, occasion=key)
